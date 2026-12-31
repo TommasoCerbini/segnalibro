@@ -276,12 +276,13 @@ function daySummary(exams, today) {
   return { quota, done, left: quota - covered, progress: quota ? covered / quota : 0, complete: quota > 0 && covered === quota };
 }
 
-/** Pagine totali e fatte di tutti gli esami non ancora passati. */
-function overall(exams, today) {
-  const list = exams.filter(e => !isPast(e, today));
-  const total = list.reduce((n, e) => n + e.total, 0), done = list.reduce((n, e) => n + totalDone(e), 0);
-  // 100% solo quando è davvero tutto fatto
-  return { total, done, ratio: total ? done / total : 0, percent: total ? Math.floor(100 * done / total) : 0 };
+/** Attivo: lo studio è iniziato (o ci sono già pagine segnate) e l'esame non è passato. */
+const isActive = (exam, today) => !isPast(exam, today) && (exam.start <= today || Object.values(exam.log).some(n => n > 0));
+
+/** Avanzamento dell'intero esame. 100% solo quando è davvero finito. */
+function progress(exam) {
+  const done = totalDone(exam);
+  return { done, total: exam.total, ratio: done / exam.total, percent: Math.floor(100 * done / exam.total) };
 }
 
 /** Punti per il grafico: pagine cumulate a fine giornata. */

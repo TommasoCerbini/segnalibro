@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays, diffDays, isISO, todayISO, weekday } from '../js/dates.js';
 import * as L from '../js/logic.js';
+import * as G from '../js/game.js';
 import { fmtDay, fmtFull, gapText, il, previewText } from '../js/format.js';
 
 const S = (o = {}) => ({ ...L.emptyState().settings, ...o });
@@ -176,11 +177,32 @@ test('riepilogo di giornata su più esami', () => {
   assert.deepEqual([r.quota, r.done, r.left, r.complete], [34, 30, 17, false]);
 });
 
-test('progresso totale: solo esami non passati, 100% solo alla fine', () => {
-  const a = L.setLog(mk(), '2026-12-31', 165), old = mk({ id: 'b', date: '2027-01-05', total: 50 });
-  assert.deepEqual(L.overall([a, old], '2027-01-06'), { total: 166, done: 165, ratio: 165 / 166, percent: 99 });
-  assert.equal(L.overall([L.setLog(a, '2026-12-31', 166)], '2026-12-31').percent, 100);
-  assert.equal(L.overall([], '2026-12-31').percent, 0);
+test('progresso per esame: attivi solo quelli iniziati', () => {
+  const a = L.setLog(mk(), '2026-12-31', 165), later = mk({ id: 'b', start: '2027-01-05' });
+  assert.deepEqual(L.progress(a), { done: 165, total: 166, ratio: 165 / 166, percent: 99 });
+  assert.equal(L.progress(L.setLog(a, '2026-12-31', 166)).percent, 100);
+  assert.ok(L.isActive(a, '2026-12-31') && !L.isActive(a, '2027-01-15'));
+  assert.ok(!L.isActive(later, '2026-12-31') && L.isActive(later, '2027-01-05') && L.isActive(L.setLog(later, '2026-12-31', 1), '2026-12-31'));
+});
+
+test('gioco: serie, livelli, traguardi', () => {
+  const st = (exams, settings = S()) => ({ ...L.emptyState(), exams, settings });
+  let e = mk({}, S({ freeWeekdays: [6] })); const set = S({ freeWeekdays: [6] });
+  const g0 = G.stats(st([e], set), '2026-12-31');
+  assert.deepEqual([g0.streak, g0.xp, g0.level, g0.title], [0, 0, 1, 'Matricola']);
+  for (const d of ['2026-12-31', '2027-01-01', '2027-01-02']) e = L.setLog(e, d, L.quotaOn(e, d));
+  assert.equal(G.stats(st([e], set), '2027-01-02').streak, 3);
+  assert.equal(G.stats(st([e], set), '2027-01-04').streak, 3); // domenica libera e oggi in corso non interrompono
+  assert.equal(G.stats(st([e], set), '2027-01-05').streak, 0); // lunedì mancato
+  assert.equal(G.stats(st([e], set), '2027-01-05').best, 3);
+  const g = G.stats(st([e], set), '2027-01-04');
+  assert.equal(g.xp, g.pages * 10 + 150);
+  assert.deepEqual(g.week.map(w => w.state), ['open', 'next', 'next', 'next', 'next', 'next', 'next']);
+  assert.deepEqual(G.rewards(g0, g), ['Livello 4: Lettore', 'Traguardo: Si parte', 'Traguardo: Costanza']);
+  const fix = L.setLog(e, '2027-01-01', null); // correggere aggiorna anche la serie
+  assert.deepEqual([G.stats(st([fix], set), '2027-01-02').streak, G.stats(st([fix], set), '2027-01-02').best], [0, 1]);
+  assert.deepEqual([G.levelOf(149).level, G.levelOf(150).level, G.levelOf(350).level], [1, 2, 3]);
+  assert.equal(G.stats(L.emptyState(), '2026-12-31').streak, 0);
 });
 
 test('date: cambio ora legale, bisestili, ora tarda', () => {

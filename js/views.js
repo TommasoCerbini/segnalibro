@@ -3,14 +3,17 @@ import { addDays, diffDays, fromISO, toISO, weekday } from './dates.js';
 import * as L from './logic.js';
 import { countdown, days, esc, fmtDay, fmtFull, fmtMonth, fmtYear, gapText, il, pages } from './format.js';
 import { chart, icon } from './ui.js';
+import { line, mascot } from './mascot.js';
+import { stats } from './game.js';
 
 const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.name.localeCompare(b.name));
 export const active = (st, today) => st.exams.filter(e => !L.isPast(e, today)).sort(byDate);
 const archive = (st, today) => st.exams.filter(e => L.isPast(e, today)).sort(byDate).reverse();
 
 const gapLine = (e, today) => { const g = L.gap(e, today); return `<p class="small ${g < 0 ? 'warn' : 'muted'}">${gapText(g)}</p>`; };
-const quick = e => `<div class="quick">${[1, 5, 10].map(n => `<button data-act="add" data-id="${e.id}" data-n="${n}" aria-label="Aggiungi ${pages(n)}, ${esc(e.name)}">+${n}</button>`).join('')}
-  <button data-act="number" data-id="${e.id}" aria-label="Scrivi il numero di pagine, ${esc(e.name)}">${icon('pen')}</button></div>`;
+const quick = (e, today) => `<div class="quick"><button data-act="add" data-id="${e.id}" data-n="-1" ${e.log[today] ? '' : 'disabled'} aria-label="Togli 1 pagina, ${esc(e.name)}">−1</button>
+  ${[1, 5, 10].map(n => `<button data-act="add" data-id="${e.id}" data-n="${n}" ${L.remaining(e) ? '' : 'disabled'} aria-label="Aggiungi ${pages(n)}, ${esc(e.name)}">+${n}</button>`).join('')}</div>`;
+const editBtn = (e, d, label = 'Modifica') => `<button class="chip" data-act="entry" data-id="${e.id}" data-d="${d}" aria-label="Modifica le pagine, ${esc(e.name)}">${icon('pen')}${label}</button>`;
 
 export function fixes(fix, id) {
   const out = [];
@@ -23,14 +26,14 @@ function todayCard(e, st, today) {
   const status = L.status(e, today), quota = L.quotaOn(e, today), done = e.log[today] ?? 0, left = L.remaining(e);
   const head = sub => `<header><i class="mark"></i><h2>${esc(e.name)}</h2><span class="days">${countdown(today, e.date)}</span>${sub}</header>`;
   const card = html => `<section class="card exam c${e.color}">${html}</section>`;
-  const mark = `<button class="link" data-act="number" data-id="${e.id}">${icon('plus')}Segna pagine</button>`;
+  const mark = `<button class="link" data-act="entry" data-id="${e.id}" data-d="${today}">${icon('plus')}Segna pagine</button>`;
 
   if (status === 'study') {
     const ok = done >= quota;
     return card(`${head(gapLine(e, today))}
-      <div class="today"><span class="num">${quota} <small>${quota === 1 ? 'pagina' : 'pagine'}</small></span><span class="muted">${done} ${done === 1 ? 'fatta' : 'fatte'}</span></div>
-      <div class="bar"><i style="--p:${Math.min(1, done / quota)}"></i></div>
-      ${left ? quick(e) : ''}
+      <div class="today"><p><span class="num">${done}</span> di ${quota} ${quota === 1 ? 'pagina fatta' : 'pagine fatte'}</p>${editBtn(e, today)}</div>
+      <div class="bar"><i data-k="t${e.id}" style="--p:${Math.min(1, done / quota)}"></i></div>
+      ${quick(e, today)}
       ${ok ? `<div class="okrow pop">${icon('check')}${left ? 'Fatto per oggi' : 'Programma finito'}</div>`
         : `<button class="btn main" data-act="all" data-id="${e.id}">Fatto tutto</button>`}`);
   }
@@ -38,7 +41,7 @@ function todayCard(e, st, today) {
     const fix = L.suggestFix(e, st.settings, today), any = fix.delta !== null || fix.freeDays.length;
     return card(`${head(`<p class="small muted">${done ? `Oggi ${pages(done)}` : `Ripasso ${days(e.delta)}`}</p>`)}
       <div class="note"><b>${left === 1 ? 'Resta 1 pagina' : `Restano ${left} pagine`}, ma non ci sono giorni di studio.</b>${any ? fixes(fix, e.id) : '<span>L’esame è troppo vicino per ripartire le pagine: segna quelle che riesci a fare.</span>'}</div>
-      ${quick(e)}`);
+      ${done ? `<div class="today"><p>Oggi hai fatto ${pages(done)}</p>${editBtn(e, today)}</div>` : ''}${quick(e, today)}`);
   }
   const next = Object.entries(L.forecast(e, today)).filter(([d, n]) => d > today && n).sort()[0];
   const text = {
@@ -47,26 +50,32 @@ function todayCard(e, st, today) {
     free: next ? `Oggi libero. Riprendi ${diffDays(today, next[0]) === 1 ? 'domani' : fmtFull(next[0]).toLowerCase()} con ${pages(next[1])}.` : 'Oggi libero.',
     future: `Inizi ${countdown(today, e.start)}${next ? ` con ${pages(next[1])}` : ''}.`,
   }[status];
-  return card(`${head(`<p class="small muted">${text}</p>`)}${done ? `<p class="small">Oggi hai fatto ${pages(done)}.</p>` : ''}${left ? `<div>${mark}</div>` : ''}`);
+  return card(`${head(`<p class="small muted">${text}</p>`)}${done ? `<div class="today"><p>Oggi hai fatto ${pages(done)}</p>${editBtn(e, today)}</div>` : left ? `<div>${mark}</div>` : ''}`);
 }
 
-export function viewToday(st, today) {
+export function viewToday(st, today, poke = 0) {
   const exams = active(st, today);
   if (!exams.length) return {
-    html: `<div class="empty"><div class="big"></div><h1>${st.exams.length ? 'Nessun esame in arrivo' : 'Il tuo prossimo esame?'}</h1>
+    html: `<div class="empty"><div class="hello">${mascot('ready')}</div><h1>${st.exams.length ? 'Nessun esame in arrivo' : 'Il tuo prossimo esame?'}</h1>
       <p class="muted">Inserisci data e pagine: il piano giorno per giorno lo fa Segnalibro.</p></div>`,
     cta: ['new', 'Aggiungi esame'],
   };
-  const s = L.daySummary(exams, today), all = L.overall(exams, today);
-  const title = s.complete ? 'Giornata completata' : s.quota ? (s.quota === 1 ? 'pagina oggi' : 'pagine oggi') : 'Oggi niente pagine';
-  const sub = s.complete ? `${pages(s.done)} ${s.done === 1 ? 'fatta' : 'fatte'}` : s.quota ? (s.done ? `${s.done} fatte, ${s.left === 1 ? 'resta' : 'restano'} ${s.left}` : exams.length > 1 ? `in ${exams.length} esami` : 'Si comincia') : s.done ? `${pages(s.done)} in più` : exams.some(e => L.status(e, today) === 'nodays') ? 'Guarda l’avviso qui sotto' : 'Puoi riposare';
+  const s = L.daySummary(exams, today), g = stats(st, today), on = exams.filter(e => L.isActive(e, today));
+  const stuck = exams.some(e => L.status(e, today) === 'nodays'), exam = exams.some(e => e.date === today);
+  const mood = s.complete || exam ? 'happy' : s.quota ? (s.done ? 'focus' : 'ready') : stuck ? 'worry' : 'sleep';
+  const kind = exam && !s.complete ? 'exam' : mood;
+  const [y, m, d0] = today.split('-').map(Number), say = line(kind, y + m + d0 + poke);
+  const text = s.complete ? `<h2>Giornata completata!</h2><p>Hai fatto ${s.done === 1 ? 'la pagina' : `tutte le ${s.quota} pagine`} di oggi${s.done > s.quota ? `, più ${s.done - s.quota} extra` : ''}.</p>`
+    : s.quota ? `<p>${s.done ? (s.left === 1 ? 'Oggi ti manca' : 'Oggi ti mancano') : s.left === 1 ? 'Oggi ti aspetta' : 'Oggi ti aspettano'}</p><span class="num${s.left > 99 ? ' long' : ''}">${s.left}</span><b>${s.left === 1 ? 'pagina' : 'pagine'}${s.done ? ` su ${s.quota}` : ''}</b>`
+    : `<h2>${exam ? 'Oggi c’è l’esame!' : stuck ? 'Il piano va sistemato' : 'Oggi niente pagine'}</h2>${s.done ? `<p>Ne hai fatte lo stesso ${s.done}. Bravura extra!</p>` : ''}`;
   const rank = e => ({ study: L.quotaOn(e, today) > (e.log[today] ?? 0) ? 1 : 3, nodays: 2, exam: 0 }[L.status(e, today)] ?? 4);
   const cards = exams.map((e, i) => [rank(e), i, e]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   return {
-    html: `<div class="head"><div><p class="muted">${fmtFull(today)}</p><h1>Oggi</h1></div></div><div class="stack">
-      <section class="hero" aria-label="Riepilogo"><div class="now"><span class="num${s.quota > 999 ? ' long' : ''}">${s.quota}</span><b>${title}</b><p>${sub}</p>
-        <div class="ribbon" aria-hidden="true"><i></i><i style="--p:${s.progress}"></i></div></div>
-        <div class="all"><p><b>Totale</b><span>${all.done} di ${all.total} pagine</span><b class="num">${all.percent}%</b></p><div class="bar"><i style="--p:${all.ratio}"></i></div></div></section>
+    html: `<div class="head"><div><p class="muted">${fmtFull(today)}</p><h1>Oggi</h1></div>
+      <button class="score" data-act="game" aria-label="I tuoi progressi: ${days(g.streak)} di fila, livello ${g.level}"><span class="${g.streak ? 'hot' : ''}">${icon('flame')}${g.streak}</span><span>Liv. ${g.level}</span></button></div><div class="stack">
+      <section class="hero" aria-label="Riepilogo di oggi"><div class="now"><div class="txt">${text}</div>
+        <p class="say">${say}</p><button class="palbtn" data-act="poke" aria-label="Segno, la mascotte">${mascot(mood, exam && !s.quota ? 1 : s.progress, 'day')}</button></div>
+        ${on.length ? `<div class="all">${on.map(e => { const p = L.progress(e); return `<button class="c${e.color}" data-act="open" data-id="${e.id}" aria-label="${esc(e.name)}: ${p.done} di ${p.total} pagine, ${p.percent}%"><span><b>${esc(e.name)}</b><em>${p.done} di ${p.total}</em><strong>${p.percent}%</strong></span><span class="bar"><i data-k="h${e.id}" style="--p:${p.ratio}"></i></span></button>`; }).join('')}</div>` : ''}</section>
       ${L.backupDue(st, today) ? `<section class="note calm"><b>È ora di un backup</b><span class="small">Bastano due tocchi per non rischiare di perdere i dati.</span><div class="row2"><button class="btn" data-act="export">Fai backup</button><button class="btn" data-act="snooze">Più tardi</button></div></section>` : ''}
       ${cards.map(c => todayCard(c[2], st, today)).join('')}</div>`,
   };
@@ -117,7 +126,7 @@ export function daySheet(st, d, today) {
     const p = L.plannedOn(e, d, today);
     if (e.date === d) return `<div class="line c${e.color}"><div><b>${esc(e.name)}</b><p class="small muted">Giorno dell’esame</p></div></div>`;
     const info = p ? `${p} previste` : L.isReviewDay(e, d) ? 'Ripasso' : 'Nessuna pagina prevista';
-    return `<div class="line"><div><b>${esc(e.name)}</b><p class="small muted">${info}</p></div>${d <= today ? `<div class="step">
+    return `<div class="line"><div><b>${esc(e.name)}</b><p class="small muted">${info}</p>${L.hasLog(e, d) ? `<button class="link small" data-act="clear" data-id="${e.id}" data-d="${d}">Cancella</button>` : ''}</div>${d <= today ? `<div class="step">
       <button data-act="day-step" data-id="${e.id}" data-d="${d}" data-n="-1" aria-label="Una pagina in meno">${icon('minus')}</button>
       <input inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="–" value="${e.log[d] ?? ''}" data-day-input data-id="${e.id}" data-d="${d}" aria-label="Pagine fatte, ${esc(e.name)}">
       <button data-act="day-step" data-id="${e.id}" data-d="${d}" data-n="1" aria-label="Una pagina in più">${icon('plus')}</button></div>` : ''}</div>`;
@@ -155,9 +164,23 @@ export function detail(e, st, today) {
       ${chart(e, today)}<p class="small muted" data-read>${e.delta ? `In grigio: ${days(e.delta)} di ripasso. ` : ''}Tocca il grafico per i valori.</p></section>
     ${e.plans.length > 1 ? `<p class="small muted">Piano ricalcolato ${il(fmtYear(cp.since))}, dopo una modifica.</p>` : ''}
     <details class="card" style="padding-block:6px"><summary>Giorno per giorno${icon('right')}</summary><table><tr><th>Giorno</th><th>Previste</th><th>Fatte</th></tr>
-      ${all.map(d => `<tr><td>${fmtDay(d)}</td><td>${L.plannedOn(e, d, today) || '–'}</td><td>${d <= today ? e.log[d] ?? (d < today ? 0 : '–') : ''}</td></tr>`).join('')}</table></details>
+      ${all.map(d => `<tr><td>${fmtDay(d)}</td><td>${L.plannedOn(e, d, today) || '–'}</td><td>${d <= today && d < e.date ? `<button class="cellbtn" data-act="entry" data-id="${e.id}" data-d="${d}" aria-label="Modifica ${fmtDay(d)}">${e.log[d] ?? (d < today ? 0 : '–')}${icon('pen')}</button>` : ''}</td></tr>`).join('')}</table></details>
     <button class="btn main" data-act="edit" data-id="${e.id}">Modifica</button>
     <button class="btn danger" data-act="delete" data-id="${e.id}">Elimina esame</button></div>`;
+}
+
+/* ---------- progressi ---------- */
+
+const WL = ['L', 'M', 'M', 'G', 'V', 'S', 'D'], WS = { done: 'fatto', miss: 'mancato', open: 'in corso', rest: 'riposo', next: 'da venire' };
+export function game(st, today) {
+  const g = stats(st, today), n = g.badges.filter(b => b.have).length;
+  return `<div class="sb"><section class="lvl"><div><p>Livello ${g.level}</p><h2>${g.title}</h2><p class="small">Ti mancano ${g.need - g.into} punti al livello ${g.level + 1}</p></div>${mascot(g.streak ? 'happy' : 'ready', .15)}<div class="bar"><i style="--p:${g.into / g.need}"></i></div></section>
+    <section class="card stack"><div class="fire"><span class="${g.streak ? 'hot' : ''}">${icon('flame')}</span><div><h2>${g.streak === 1 ? '1 giorno' : `${g.streak} giorni`} di fila</h2><p class="muted small">${g.best > g.streak ? `Il tuo record è ${days(g.best)}` : g.streak ? 'È il tuo record' : 'Completa la giornata per iniziare una serie'}</p></div></div>
+      <div class="wk">${g.week.map((w, i) => `<div class="${w.state}${w.d === today ? ' now' : ''}" aria-label="${fmtFull(w.d)}: ${WS[w.state]}"><i>${w.state === 'done' ? icon('check') : ''}</i>${WL[i]}</div>`).join('')}</div>
+      <p class="muted small">I giorni senza pagine non interrompono la serie.</p></section>
+    <div class="stats"><div><span class="num">${g.pages}</span>pagine</div><div><span class="num">${g.daysDone}</span>${g.daysDone === 1 ? 'giornata' : 'giornate'}</div><div><span class="num">${g.xp}</span>punti</div></div>
+    <section class="card stack"><h2>Traguardi <span class="muted">${n} di ${g.badges.length}</span></h2><div class="badges">${g.badges.map(b => `<div class="${b.have ? 'have' : ''}"><i>${icon(b.icon)}</i><b>${b.name}</b><span>${b.have || b.goal === 1 ? b.how : `${b.how} (${b.value}/${b.goal})`}</span></div>`).join('')}</div></section>
+    <p class="muted small">10 punti a pagina, 50 per ogni giornata completata. Le pagine fatte prima di usare l’app non contano.</p></div>`;
 }
 
 /* ---------- impostazioni ---------- */

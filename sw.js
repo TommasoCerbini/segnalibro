@@ -1,6 +1,6 @@
 // VERSION e FILES sono scritti da "npm run release": non modificarli a mano.
-const VERSION = 'b8590b8467';
-const FILES = ["./","./index.html","./manifest.webmanifest","./css/app.css","./js/app.js","./js/config.js","./js/dates.js","./js/db.js","./js/format.js","./js/logic.js","./js/push.js","./js/reminder.js","./js/ui.js","./js/views.js","./icons/icon-180.png","./icons/icon-192.png","./icons/icon-512.png"];
+const VERSION = 'e4e0d0d7f5';
+const FILES = ["./","./index.html","./manifest.webmanifest","./css/app.css","./js/app.js","./js/config.js","./js/dates.js","./js/db.js","./js/format.js","./js/game.js","./js/logic.js","./js/mascot.js","./js/push.js","./js/reminder.js","./js/ui.js","./js/views.js","./icons/icon-180.png","./icons/icon-192.png","./icons/icon-512.png"];
 // Copia "classica" della logica, generata da "npm run release": serve al testo della notifica.
 // Il file resta uno script classico: le versioni già installate non saprebbero caricare un modulo.
 try { importScripts('./sw-lib.js'); } catch { /* resta il testo generico */ }

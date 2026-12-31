@@ -4,12 +4,13 @@ import * as db from './db.js';
 import * as Push from './push.js';
 import * as V from './views.js';
 import { days, esc, fmtDay, fmtFull, fmtYear, pages, previewText } from './format.js';
+import { rewards, stats } from './game.js';
 import { celebrate, chartScrub, confirmSheet, icon, openSheet, toast } from './ui.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view'), tabs = $('#tabs');
 const env = { standalone: navigator.standalone === true || matchMedia('(display-mode: standalone)').matches, persisted: false, push: null };
-let state = L.emptyState(), today = todayISO(), tab = 'today', month = today.slice(0, 7), sheets = [], blocked = false;
+let state = L.emptyState(), today = todayISO(), tab = 'today', month = today.slice(0, 7), sheets = [], blocked = false, poke = 0;
 
 /* ---------- stato ---------- */
 
@@ -26,18 +27,20 @@ function commit(next) {
 
 function logPages(id, d, n, { quiet = false } = {}) {
   const before = state, e = exam(id);
-  const was = L.daySummary(state.exams, today).complete, had = L.remaining(e);
+  const was = L.daySummary(state.exams, today).complete, had = L.remaining(e), g0 = stats(state, today);
   const next = L.setLog(e, d, n), delta = (next.log[d] ?? 0) - (e.log[d] ?? 0);
   if (n !== null && delta === 0 && L.hasLog(e, d)) {
     if (n > (next.log[d] ?? 0)) toast('Hai già finito tutte le pagine.');
     return;
   }
   commit(replaceExam(next));
-  const finished = had > 0 && L.remaining(next) === 0;
-  if (d === today && (finished || (!was && L.daySummary(state.exams, today).complete))) {
-    celebrate(finished ? `${e.name}: pagine finite!` : 'Giornata completata!');
-  }
-  if (!quiet) toast(delta ? `${delta > 0 ? '+' : '−'}${pages(Math.abs(delta))}` : 'Segnato: 0 pagine', { action: 'Annulla', onAction: () => commit(before) });
+  const finished = had > 0 && L.remaining(next) === 0, g1 = stats(state, today);
+  const won = delta > 0 ? rewards(g0, g1) : [];
+  const complete = d === today && delta > 0 && !was && L.daySummary(state.exams, today).complete;
+  if (finished && delta > 0) celebrate(`${e.name}: pagine finite!`, won.join(' · '));
+  else if (complete) celebrate('Giornata completata!', won.join(' · ') || (g1.streak > 1 ? `${g1.streak} giorni di fila` : ''));
+  else if (won.length) celebrate(won[0], won.slice(1).join(' · '));
+  if (!quiet) toast(n === null ? 'Inserimento cancellato' : delta ? `${delta > 0 ? '+' : '−'}${pages(Math.abs(delta))}` : 'Segnato: 0 pagine', { action: 'Annulla', onAction: () => commit(before) });
 }
 
 function changeSettings(settings, message) {
@@ -53,11 +56,18 @@ function render() {
   const showGate = !env.standalone && !state.exams.length && !sessionStorage.getItem('browser');
   tabs.hidden = showGate;
   if (showGate) { view.className = ''; view.innerHTML = V.gate(); return; }
-  const out = tab === 'today' ? V.viewToday(state, today) : tab === 'calendar' ? V.viewCalendar(state, today, month)
+  const old = new Map([...view.querySelectorAll('[data-k]')].map(x => [x.dataset.k, x.style.getPropertyValue('--p')]));
+  const out = tab === 'today' ? V.viewToday(state, today, poke) : tab === 'calendar' ? V.viewCalendar(state, today, month)
     : tab === 'exams' ? V.viewExams(state, today) : V.viewSettings(state, today, env);
   const open = !!$('details[open]', view);
   view.className = out.cta ? 'has-cta' : '';
   view.innerHTML = out.html + (out.cta ? `<div class="cta"><button class="btn main" data-act="${out.cta[0]}">${icon('plus')}${out.cta[1]}</button></div>` : '');
+  // le barre ripartono dal valore di prima, così il cambiamento si vede
+  for (const x of view.querySelectorAll('[data-k]')) {
+    const was = old.get(x.dataset.k), now = x.style.getPropertyValue('--p');
+    if (was === undefined || was === now) continue;
+    x.style.setProperty('--p', was); x.getBoundingClientRect(); x.style.setProperty('--p', now);
+  }
   if (open) $('details', view)?.setAttribute('open', '');
   const due = L.backupDue(state, today);
   tabs.innerHTML = TABS.map(([id, label, ic]) => `<button data-act="tab" data-tab="${id}" class="${id === 'settings' && due ? 'dot' : ''}" ${id === tab ? 'aria-current="page"' : ''}>${icon(ic)}${label}</button>`).join('');
@@ -87,22 +97,26 @@ function openDetail(id) {
   wire(s);
 }
 
-function openNumber(id) {
-  const e = exam(id), cur = e.log[today] ?? 0;
+/** Cambia o cancella le pagine segnate in un giorno. */
+function openEntry(id, d) {
+  const e = exam(id), has = L.hasLog(e, d), quota = L.quotaOn(e, d), max = L.maxLog(e, d);
   const s = openSheet({
     title: e.name, typing: true,
-    draw: () => `<div class="sb" style="padding-bottom:4px"><label class="muted" for="n">Pagine fatte oggi, in totale</label><input id="n" class="bigin" inputmode="numeric" pattern="[0-9]*" maxlength="5" value="${L.hasLog(e, today) ? cur : ''}" placeholder="0" autocomplete="off"></div>
-      <div class="sf"><button class="btn main" data-ok>Salva</button></div>`,
+    draw: () => `<div class="sb" style="padding-bottom:12px"><label class="muted" for="n">Pagine fatte ${d === today ? 'oggi' : fmtDay(d)}${quota ? `, su ${quota} previste` : ''}</label>
+      <div class="entry"><button data-n="-1" aria-label="Una pagina in meno">${icon('minus')}</button><input id="n" class="bigin" inputmode="numeric" pattern="[0-9]*" maxlength="5" value="${has ? e.log[d] : ''}" placeholder="0" autocomplete="off"><button data-n="1" aria-label="Una pagina in più">${icon('plus')}</button></div></div>
+      <div class="sf">${has ? `<button class="btn danger" data-clear>${icon('trash')}Cancella inserimento</button>` : ''}<button class="btn main" data-ok>Salva</button></div>`,
   });
-  const input = $('#n', s.el);
-  input.focus(); input.select();
+  const input = $('#n', s.el), value = () => parseInt(input.value.replace(/\D/g, ''), 10);
   const save = () => {
-    const n = parseInt(input.value.replace(/\D/g, ''), 10);
-    s.close();
-    if (Number.isNaN(n)) { if (L.hasLog(e, today)) logPages(id, today, null); return; }
-    logPages(id, today, n);
+    const n = value(); s.close();
+    if (!Number.isNaN(n)) logPages(id, d, n); else if (has) logPages(id, d, null);
   };
-  $('[data-ok]', s.el).onclick = save;
+  s.el.addEventListener('click', ev => {
+    const b = ev.target.closest('button'); if (!b) return;
+    if (b.dataset.n) input.value = Math.min(max, Math.max(0, (value() || 0) + Number(b.dataset.n)));
+    else if ('ok' in b.dataset) save();
+    else if ('clear' in b.dataset) { s.close(); logPages(id, d, null); }
+  });
   input.onkeydown = ev => { if (ev.key === 'Enter') save(); };
 }
 
@@ -279,9 +293,17 @@ let guideV = 27, guideSheet;
 const actions = {
   tab: b => { tab = b.dataset.tab; if (tab === 'calendar') month = today.slice(0, 7); render(); scrollTo(0, 0); },
   new: () => openForm(),
-  add: b => { const e = exam(b.dataset.id); logPages(e.id, today, (e.log[today] ?? 0) + Number(b.dataset.n)); },
+  add: b => { const e = exam(b.dataset.id); logPages(e.id, today, Math.max(0, (e.log[today] ?? 0) + Number(b.dataset.n))); },
   all: b => { const e = exam(b.dataset.id); logPages(e.id, today, Math.max(e.log[today] ?? 0, L.quotaOn(e, today))); },
-  number: b => openNumber(b.dataset.id),
+  entry: b => openEntry(b.dataset.id, b.dataset.d),
+  clear: b => logPages(b.dataset.id, b.dataset.d, null),
+  game: () => sheet({ title: 'I tuoi progressi', tall: true, draw: () => V.game(state, today) }),
+  poke: b => {
+    poke++;
+    const out = document.createElement('div'); out.innerHTML = V.viewToday(state, today, poke).html;
+    $('.say', view).textContent = $('.say', out).textContent;
+    const pal = $('.hang', b); pal.classList.remove('hop'); pal.getBoundingClientRect(); pal.classList.add('hop');
+  },
   open: b => openDetail(b.dataset.id),
   edit: b => openForm(b.dataset.id),
   async delete(b) {

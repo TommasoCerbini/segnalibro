@@ -48,10 +48,10 @@ const srv = http.createServer((q, r) => {
   await add(p, 'Storia Moderna', '2027-01-14', 166);
   await has(p, 'Circa 17 pagine al giorno fino al 9 gennaio', 'dialog'); await shot(p, '04-form');
   await p.click('dialog summary'); await shot(p, '05-form-opzioni');
-  await p.click('[data-save]'); await has(p, 'pagine oggi'); await shot(p, '06-oggi');
+  await p.click('[data-save]'); await has(p, 'Oggi ti aspettano'); await shot(p, '06-oggi');
   assert.equal(await p.locator('.hero .now .num').innerText(), '17');
 
-  assert.match(await p.locator('.hero .all').innerText(), /0 di 166 pagine\s*0%/);
+  assert.match(await p.locator('.hero .all').innerText(), /Storia Moderna\s*0 di 166\s*0%/);
 
   // con la tastiera il foglio resta tutto nella parte visibile
   await p.click('[data-tab=exams]'); await p.click('[data-act=new]'); await p.waitForTimeout(400);
@@ -68,8 +68,10 @@ const srv = http.createServer((q, r) => {
 
   // caso obbligatorio 3
   await p.click('[data-act=add][data-n="10"]');
-  await has(p, 'Sei indietro di 7 pagine'); await shot(p, '07-meno7');
-  assert.equal(await p.locator('.hero .now .num').innerText(), '17');
+  await has(p, 'Sei indietro di 7 pagine'); await has(p, 'pagine su 17'); await shot(p, '07-meno7');
+  assert.equal(await p.locator('.hero .now .num').innerText(), '7');
+  await p.click('[data-act=add][data-n="-1"]'); await has(p, 'Sei indietro di 8 pagine'); await p.click('[data-act=add][data-n="1"]');
+  await p.click('[data-act=poke]');
   await tab(p, 'calendar');
   assert.match(await p.locator('[data-d="2026-12-31"]').getAttribute('aria-label'), /10 fatte, 17 previste/);
   await p.click('[aria-label="Mese successivo"]');
@@ -78,7 +80,7 @@ const srv = http.createServer((q, r) => {
 
   // giorno dopo: quota 18; giorno libero ricalcola
   await p.clock.setFixedTime(new Date('2027-01-01T08:00:00+01:00')); await p.reload();
-  await has(p, 'pagine oggi'); assert.equal(await p.locator('.hero .now .num').innerText(), '18');
+  await has(p, 'Oggi ti'); assert.equal(await p.locator('.hero .now .num').innerText(), '18');
   await tab(p, 'calendar'); await p.click('[data-d="2027-01-03"]'); await shot(p, '09-foglio-giorno');
   await p.click('dialog [role=switch]'); await p.waitForTimeout(200);
   assert.equal(await p.locator('dialog [role=switch]').getAttribute('aria-checked'), 'true');
@@ -92,10 +94,13 @@ const srv = http.createServer((q, r) => {
   await tab(p, 'today'); assert.equal(await p.locator('.hero .now .num').innerText(), '17'); // 136 / 8
 
   // numero libero, completamento, annulla
-  await p.click('[data-act=number]'); await p.fill('#n', '3'); await shot(p, '10-numero'); await p.click('[data-ok]'); await has(p, '3 fatte');
+  await p.click('[data-act=entry]'); await p.fill('#n', '2'); await p.click('dialog .entry [data-n="1"]'); await shot(p, '10-numero'); await p.click('[data-ok]'); await has(p, 'pagine su 17');
+  await p.waitForTimeout(300); await p.click('[data-act=entry]'); await shot(p, '10b-cancella'); await p.click('[data-clear]'); await has(p, 'Inserimento cancellato'); await has(p, 'Oggi ti aspettano');
+  await p.locator('.toast button').click(); await has(p, 'pagine su 17');
   await p.waitForTimeout(300);
   await p.click('[data-act=all]'); await has(p, 'Giornata completata!'); if (SHOTS) { await p.waitForTimeout(500); await shot(p, '11-festa'); }
-  await p.locator('.toast button').click(); await has(p, '3 fatte');
+  await shot(p, '11b-completa'); await p.click('[data-act=game]'); await shot(p, '11c-progressi'); await p.locator('dialog .sb').evaluate(e => e.scrollTo(0, 9999)); await shot(p, '11d-traguardi'); await p.click('dialog [data-close]'); await p.waitForTimeout(300);
+  await p.click('[data-act=add][data-n="-1"]'); await has(p, 'Oggi ti manca'); await p.click('[data-act=entry]'); await p.fill('#n', '3'); await p.click('[data-ok]'); await has(p, 'Oggi ti mancano'); await p.waitForTimeout(300);
 
   // secondo esame, nessun giorno disponibile
   await add(p, 'Analisi <b>II</b>', '2027-01-05', 60);
@@ -106,6 +111,8 @@ const srv = http.createServer((q, r) => {
   await tab(p, 'exams'); await shot(p, '14-esami');
   await p.click('[data-act=open]:has-text("Storia")'); await p.locator('[data-chart]').click({ position: { x: 90, y: 100 } });
   assert.match(await p.locator('[data-read]').innerText(), /piano \d+/); await shot(p, '15-dettaglio');
+  await p.locator('dialog details summary').click(); await p.locator('dialog .cellbtn').first().click(); await p.fill('#n', '28'); await p.click('[data-ok]'); await p.waitForTimeout(300);
+  await p.locator('dialog .cellbtn').first().getByText('28').waitFor(); await shot(p, '15b-giorni'); await p.locator('dialog .cellbtn').first().click(); await p.fill('#n', '30'); await p.click('[data-ok]'); await p.waitForTimeout(300);
   await p.click('dialog [data-act=edit]'); await p.fill('[name=total]', '200'); await p.click('[data-save]'); await p.waitForTimeout(400);
   await p.click('dialog [data-act=delete]'); await has(p, 'Eliminare Storia'); await shot(p, '16-elimina');
   await p.locator('dialog').last().getByText('Annulla').click(); await p.waitForTimeout(300);
@@ -126,7 +133,7 @@ const srv = http.createServer((q, r) => {
   await q.clock.setFixedTime(new Date('2027-01-16T08:00:00+01:00')); await q.reload(); await tab(q, 'exams'); await has(q, 'Archivio (2)');
   await q.clock.setFixedTime(new Date('2027-01-15T08:00:00+01:00')); await q.reload(); await tab(q, 'settings');
   await q.clock.setFixedTime(new Date('2027-01-02T08:00:00+01:00')); await q.reload();
-  await has(q, 'pagine oggi'); await shot(q, '20-scuro-oggi'); await tab(q, 'calendar'); await shot(q, '21-scuro-cal');
+  await has(q, 'Oggi ti'); await shot(q, '20-scuro-oggi'); await tab(q, 'calendar'); await shot(q, '21-scuro-cal');
   await tab(q, 'exams'); await q.click('[data-act=open]:has-text("Storia")'); await shot(q, '22-scuro-dettaglio');
   await q.clock.setFixedTime(new Date('2027-01-10T08:00:00+01:00')); await q.reload(); await has(q, 'non ci sono giorni di studio'); await shot(q, '23-scuro-avviso');
   await q.clock.setFixedTime(new Date('2027-01-14T08:00:00+01:00')); await q.reload(); await has(q, 'In bocca al lupo'); return q; };
@@ -140,7 +147,7 @@ const srv = http.createServer((q, r) => {
   // offline e aggiornamento, dati intatti
   const update = async () => {
   await p.evaluate(() => navigator.serviceWorker.ready); await p.reload(); await p.waitForTimeout(300);
-  await p.context().setOffline(true); await p.reload(); await has(p, 'pagine oggi'); await p.context().setOffline(false);
+  await p.context().setOffline(true); await p.reload(); await has(p, 'Oggi ti'); await p.context().setOffline(false);
   patchSw = x => x.replace(/VERSION = '/, "VERSION = 'nuova-");
   await p.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
   await has(p, 'Nuova versione disponibile'); await shot(p, '40-aggiornamento');

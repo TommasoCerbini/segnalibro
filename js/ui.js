@@ -2,19 +2,22 @@
 import { diffDays } from './dates.js';
 import { lastStudyDay, series } from './logic.js';
 import { esc, fmtShort } from './format.js';
+import { mascot } from './mascot.js';
 
 const P = {
   today: '<path d="M7 3h10v18l-5-4-5 4z"/>',
   cal: '<rect x="3.5" y="5" width="17" height="15.5" rx="4"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
-  book: '<path d="M12 6.5C10 5 7 4.5 3.5 4.8v13.4c3.500-.3 6.500.2 8.500 1.800 2-1.600 5-2.100 8.500-1.800V4.800C17 4.500 14 5 12 6.500zM12 6.500V20"/>',
+  book: '<path d="M12 6.5C10 5 7 4.5 3.5 4.8v13.4c3.5-.3 6.5.2 8.5 1.8 2-1.6 5-2.1 8.5-1.800V4.800C17 4.5 14 5 12 6.500zM12 6.500V20"/>',
   gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', check: '<path d="M5 12.500l4.5 4.500L19 7.5"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>', left: '<path d="M15 5l-7 7 7 7"/>', right: '<path d="M9 5l7 7-7 7"/>',
-  pen: '<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M7 10v0M11 10v0M15 10v0M8 14h8"/>',
+  pen: '<path d="M4 20l1-4.5L16 4.500a2 2 0 013 0l.5.5a2 2 0 010 3L8.5 19z"/><path d="M14 6.500l3.5 3.5"/>', trash: '<path d="M4.5 7h15M9 7V4.500h6V7M6.5 7l1 13h9l1-13M10.5 11v5M13.5 11v5"/>',
+  flame: '<path d="M12 3c1 4 6 6 6 11a6 6 0 01-12 0c0-2.5 1.5-4 2.5-5.5.5 1.5 1 2 2 2.500C10 8 10.5 5 12 3z"/>', bolt: '<path d="M13 3L5.5 13.500H11L10 21l8-11h-5.500z"/>',
+  moon: '<path d="M19.5 14.500A8 8 0 019.5 4.500a8 8 0 1010 10z"/>', trophy: '<path d="M8 4h8v6a4 4 0 01-8 0zM8 6H4.500c0 3 1.5 5 4 5M16 6h3.500c0 3-1.5 5-4 5M12 14v4M8.5 20.500h7"/>', flag: '<path d="M6 21V4M6 5h11l-2.5 4L17 13H6"/>',
   share: '<path d="M12 15V3M8 6.500L12 3l4 3.500M7 10H5.500v10.500h13V10H17"/>',
-  down: '<path d="M12 4v12M7.500 12l4.500 4 4.500-4M5 20h14"/>', bell: '<path d="M6 16V11a6 6 0 0112 0v5l1.500 2h-15zM10 21h4"/>',
-  phone: '<rect x="7" y="2.500" width="10" height="19" rx="3"/><path d="M11 18.500h2"/>', more: '<path d="M6 12v0M12 12v0M18 12v0" stroke-width="3.500"/>',
-  addbox: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.500v7M8.500 12h7"/>', refresh: '<path d="M20 12a8 8 0 11-2.500-5.800M20 3v4.500h-4.500"/>',
+  down: '<path d="M12 4v12M7.5 12l4.5 4 4.5-4M5 20h14"/>', bell: '<path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15zM10 21h4"/>',
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="3"/><path d="M11 18.500h2"/>', more: '<path d="M6 12v0M12 12v0M18 12v0" stroke-width="3.5"/>',
+  addbox: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.500v7M8.5 12h7"/>', refresh: '<path d="M20 12a8 8 0 11-2.5-5.800M20 3v4.500h-4.5"/>',
 };
 export const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
 
@@ -83,15 +86,15 @@ export function toast(text, { action, onAction, sticky = false, ms = 5000 } = {}
   return el;
 }
 
-export function celebrate(text) {
+export function celebrate(text, sub = '') {
   document.querySelector('.party')?.remove();
   const el = document.createElement('div');
   el.className = 'party';
   const pg = Array.from({ length: 16 }, (_, i) =>
     `<i class="pg" style="left:${(i * 37 + 7) % 100}%;animation-delay:${(i % 6) * 0.09}s;--dx:${((i * 53) % 90) - 45}px;--rt:${((i * 97) % 500) - 250}deg"></i>`).join('');
-  el.innerHTML = `${pg}<div class="rb">${icon('check')}</div><div class="tx"><span>${esc(text)}</span></div>`;
+  el.innerHTML = `${pg}<div class="big">${mascot('happy', 1)}</div><div class="tx"><span>${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ''}</span></div>`;
   (topSheet() ?? document.body).append(el);
-  setTimeout(() => el.remove(), 2150);
+  setTimeout(() => el.remove(), 2750);
 }
 
 /* ---------- grafico ---------- */

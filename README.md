@@ -3,6 +3,7 @@
 App web installabile su iPhone per pianificare lo studio degli esami, pagina dopo pagina. Funziona offline, senza login e senza server: i dati restano in IndexedDB sul telefono e non passano mai da questo repository.
 
 - `js/logic.js`, `js/dates.js`: calcolo del piano, funzioni pure
+- `js/game.js`, `js/mascot.js`: serie, livelli, traguardi e la mascotte Segno
 - `js/views.js`, `js/ui.js`, `js/app.js`, `css/app.css`: interfaccia
 - `js/db.js`: archivio locale · `sw.js`: offline e aggiornamenti
 

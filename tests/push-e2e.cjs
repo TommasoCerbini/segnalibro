@@ -37,7 +37,7 @@ const srv = http.createServer((q, r) => {
   root = NEW; await p.click('[data-tab=settings]'); await p.click('[data-act=update]');
   await p.getByText('Nuova versione disponibile').waitFor({ timeout: 8000 });
   await Promise.all([p.waitForNavigation(), p.click('.toast:has-text("Nuova") button')]);
-  await p.getByText('Storia').waitFor(); await p.click('[data-tab=settings]'); await p.getByText('Non attiva').waitFor();
+  await p.getByText("Storia").first().waitFor(); await p.click('[data-tab=settings]'); await p.getByText('Non attiva').waitFor();
   const toastGone = () => p.waitForTimeout(350);
   await p.click('[data-act=reminder]'); await toastGone(); if (SHOTS) await p.screenshot({ path: `${SHOTS}/50-notifica.png` });
   await p.fill('[data-push=time]', '20:30'); await p.fill('[data-push=code]', 'sbagliato'); await p.click('[data-act=push-on]'); await p.getByText('Il codice non è corretto').waitFor();
