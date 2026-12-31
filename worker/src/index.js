@@ -38,7 +38,7 @@ export default {
 
     const alarm = env.ALARM.get(env.ALARM.idFromName('unico'));
     if (route === 'DELETE /device') { await alarm.clear(); return reply(200, { ok: true }); }
-    if (route === 'POST /test') { const status = await alarm.send(); return reply(status >= 200 && status < 300 ? 200 : 502, { status }); }
+    if (route === 'POST /test') { const r = await alarm.send(); return reply(r.status >= 200 && r.status < 300 ? 200 : 502, r); }
     const text = await req.text();
     let d; try { d = text.length < 4000 ? JSON.parse(text) : null; } catch { d = null; }
     if (!d || !validSub(d.subscription) || !validTime(d.time) || !validZone(d.tz)) return reply(400, { error: 'data' });
@@ -57,17 +57,18 @@ export class Alarm extends DurableObject {
   async clear() { await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll(); }
   async send() {
     const device = await this.ctx.storage.get('device');
-    if (!device) return 404;
+    if (!device) return { status: 404, reason: 'no_device' };
     const r = await push(device.subscription, payload(this.env.APP_URL), JSON.parse(this.env.VAPID_KEY), this.env.APP_URL);
-    if (!r.ok) console.log('push', r.status, (await r.text()).slice(0, 200));
+    const reason = r.ok ? '' : (await r.text()).slice(0, 200);
+    if (!r.ok) console.log('push', r.status, reason);
     if (r.status === 404 || r.status === 410) await this.clear(); // iscrizione scaduta: l'app si registra di nuovo
-    return r.status;
+    return { status: r.status, reason };
   }
   async alarm(info) {
     const device = await this.ctx.storage.get('device');
     if (!device) return;
     let status = 0;
-    try { status = await this.send(); } catch (e) { console.log('push', String(e)); }
+    try { ({ status } = await this.send()); } catch (e) { console.log('push', String(e)); }
     if (status === 404 || status === 410) return;
     // errore temporaneo: Cloudflare riprova da solo; dopo 4 tentativi si passa a domani
     if ((status === 0 || status === 429 || status >= 500) && (info?.retryCount ?? 0) < 4) throw new Error(`push ${status}`);
