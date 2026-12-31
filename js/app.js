@@ -1,0 +1,373 @@
+import { addDays, isISO, todayISO } from './dates.js';
+import * as L from './logic.js';
+import * as db from './db.js';
+import * as V from './views.js';
+import { days, esc, fmtDay, fmtFull, fmtYear, pages, previewText } from './format.js';
+import { celebrate, chartScrub, confirmSheet, icon, openSheet, toast } from './ui.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const view = $('#view'), tabs = $('#tabs');
+const env = { standalone: navigator.standalone === true || matchMedia('(display-mode: standalone)').matches, persisted: false };
+let state = L.emptyState(), today = todayISO(), tab = 'today', month = today.slice(0, 7), sheets = [], blocked = false;
+
+/* ---------- stato ---------- */
+
+const exam = id => state.exams.find(e => e.id === id);
+const replaceExam = e => ({ ...state, exams: state.exams.map(x => (x.id === e.id ? e : x)) });
+
+function commit(next) {
+  if (blocked) return;
+  state = next;
+  render();
+  sheets.forEach(s => s.redraw());
+  db.save('state', state).catch(() => toast('Salvataggio non riuscito. Fai un backup e riapri l’app.', { ms: 9000 }));
+}
+
+function logPages(id, d, n, { quiet = false } = {}) {
+  const before = state, e = exam(id);
+  const was = L.daySummary(state.exams, today).complete, had = L.remaining(e);
+  const next = L.setLog(e, d, n), delta = (next.log[d] ?? 0) - (e.log[d] ?? 0);
+  if (n !== null && delta === 0 && L.hasLog(e, d)) {
+    if (n > (next.log[d] ?? 0)) toast('Hai già finito tutte le pagine.');
+    return;
+  }
+  commit(replaceExam(next));
+  const finished = had > 0 && L.remaining(next) === 0;
+  if (d === today && (finished || (!was && L.daySummary(state.exams, today).complete))) {
+    celebrate(finished ? `${e.name}: pagine finite!` : 'Giornata completata!');
+  }
+  if (!quiet) toast(delta ? `${delta > 0 ? '+' : '−'}${pages(Math.abs(delta))}` : 'Segnato: 0 pagine', { action: 'Annulla', onAction: () => commit(before) });
+}
+
+function changeSettings(settings, message) {
+  const before = state;
+  commit(L.applySettings(state, settings, today));
+  toast(message, { action: 'Annulla', onAction: () => commit(before) });
+}
+
+/* ---------- disegno ---------- */
+
+const TABS = [['today', 'Oggi', 'today'], ['calendar', 'Calendario', 'cal'], ['exams', 'Esami', 'book'], ['settings', 'Impostazioni', 'gear']];
+function render() {
+  const showGate = !env.standalone && !state.exams.length && !sessionStorage.getItem('browser');
+  tabs.hidden = showGate;
+  if (showGate) { view.className = ''; view.innerHTML = V.gate(); return; }
+  const out = tab === 'today' ? V.viewToday(state, today) : tab === 'calendar' ? V.viewCalendar(state, today, month)
+    : tab === 'exams' ? V.viewExams(state, today) : V.viewSettings(state, today, env);
+  const open = !!$('details[open]', view);
+  view.className = out.cta ? 'has-cta' : '';
+  view.innerHTML = out.html + (out.cta ? `<div class="cta"><button class="btn main" data-act="${out.cta[0]}">${icon('plus')}${out.cta[1]}</button></div>` : '');
+  if (open) $('details', view)?.setAttribute('open', '');
+  const due = L.backupDue(state, today);
+  tabs.innerHTML = TABS.map(([id, label, ic]) => `<button data-act="tab" data-tab="${id}" class="${id === 'settings' && due ? 'dot' : ''}" ${id === tab ? 'aria-current="page"' : ''}>${icon(ic)}${label}</button>`).join('');
+}
+
+function sheet(opts) {
+  const s = openSheet({ ...opts, onClose: () => { sheets = sheets.filter(x => x !== s); opts.onClose?.(); } });
+  sheets.push(s);
+  return s;
+}
+
+/* ---------- fogli ---------- */
+
+function openDetail(id) {
+  const e = exam(id);
+  const wire = s => { const svg = $('[data-chart]', s.el); if (svg) chartScrub(svg, exam(id), today, $('[data-read]', s.el)); };
+  const s = sheet({ title: e.name, tall: true, draw: () => (exam(id) ? V.detail(exam(id), state, today) : '') });
+  const redraw = s.redraw;
+  s.redraw = () => {
+    if (!exam(id)) return s.close();
+    const open = !!$('details[open]', s.el);
+    redraw(); $('h2', s.el).textContent = exam(id).name;
+    if (open) $('details', s.el).setAttribute('open', '');
+    wire(s);
+  };
+  s.id = id;
+  wire(s);
+}
+
+function openNumber(id) {
+  const e = exam(id), cur = e.log[today] ?? 0;
+  const s = openSheet({
+    title: e.name,
+    draw: () => `<div class="sb" style="padding-bottom:4px"><label class="muted" for="n">Pagine fatte oggi, in totale</label><input id="n" class="bigin" inputmode="numeric" pattern="[0-9]*" maxlength="5" value="${L.hasLog(e, today) ? cur : ''}" placeholder="0" autocomplete="off"></div>
+      <div class="sf"><button class="btn main" data-ok>Salva</button></div>`,
+  });
+  const input = $('#n', s.el);
+  input.focus(); input.select();
+  const save = () => {
+    const n = parseInt(input.value.replace(/\D/g, ''), 10);
+    s.close();
+    if (Number.isNaN(n)) { if (L.hasLog(e, today)) logPages(id, today, null); return; }
+    logPages(id, today, n);
+  };
+  $('[data-ok]', s.el).onclick = save;
+  input.onkeydown = ev => { if (ev.key === 'Enter') save(); };
+}
+
+const nextColor = () => {
+  const used = V.active(state, today).map(e => e.color);
+  for (let i = 0; i < L.COLORS; i++) if (!used.includes(i)) return i;
+  return state.exams.length % L.COLORS;
+};
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+
+function openForm(id) {
+  const old = id && exam(id);
+  const f = old ? { name: old.name, date: old.date, total: String(old.total), initial: String(old.initial), delta: old.delta, start: old.start, color: old.color }
+    : { name: '', date: '', total: '', initial: '', delta: L.DEFAULT_DELTA, start: today, color: nextColor() };
+  let settings = state.settings;
+  const num = v => (v === '' ? 0 : Number(v));
+  const input = () => ({ date: f.date, total: num(f.total), initial: num(f.initial), delta: f.delta, start: f.start });
+  const check = () => {
+    const err = {};
+    if (!f.name.trim()) err.name = 'Scrivi il nome';
+    if (!isISO(f.date)) err.date = 'Scegli la data';
+    else if (f.date < today && f.date !== old?.date) err.date = 'Questa data è già passata';
+    if (!num(f.total)) err.total = 'Scrivi quante pagine sono';
+    if (num(f.total) && num(f.initial) > num(f.total)) err.initial = 'Più delle pagine totali';
+    if (!isISO(f.start)) err.start = 'Scegli la data';
+    else if (isISO(f.date) && f.start > f.date) err.start = 'Dopo la data dell’esame';
+    return err;
+  };
+  const field = (k, label, attrs, cls = '') => `<label class="field ${cls}" data-f="${k}"><span>${label}</span><input name="${k}" value="${esc(f[k])}" autocomplete="off" ${attrs}><em hidden></em></label>`;
+  const numeric = 'inputmode="numeric" pattern="[0-9]*" maxlength="5"';
+  const s = openSheet({
+    title: old ? 'Modifica esame' : 'Nuovo esame', tall: true,
+    draw: () => `<div class="sb c${f.color}">
+      ${field('name', 'Esame', 'placeholder="Nome" maxlength="60" autocapitalize="sentences" enterkeyhint="done"')}
+      ${field('date', 'Data dell’esame', `type="date" min="${today}"`, f.date ? '' : 'nodate')}
+      ${field('total', 'Pagine totali', `${numeric} placeholder="Quante sono?"`)}
+      <details ${old ? 'open' : ''}><summary><span data-sum></span>${icon('right')}</summary><div class="stack">
+        <div class="line"><div><b>Giorni di ripasso</b><p class="small muted">Prima dell’esame</p></div><div class="step"><button data-delta="-1" aria-label="Un giorno in meno">${icon('minus')}</button><output data-delta-out>${f.delta}</output><button data-delta="1" aria-label="Un giorno in più">${icon('plus')}</button></div></div>
+        ${field('initial', 'Pagine già fatte', `${numeric} placeholder="0"`)}
+        ${field('start', 'Inizio dello studio', 'type="date"')}
+        <div class="field"><span>Colore</span><div class="swatches">${Array.from({ length: L.COLORS }, (_, i) => `<button class="c${i}" data-color="${i}" aria-pressed="${i === f.color}" aria-label="Colore ${i + 1}">${icon('check')}</button>`).join('')}</div></div>
+      </div></details></div>
+      <div class="sf"><div class="prev" aria-live="polite"></div><button class="btn main" data-save>${old ? 'Salva' : 'Aggiungi'}</button></div>`,
+  });
+  const refresh = () => {
+    $('[data-sum]', s.el).textContent = `Ripasso ${days(f.delta)}, inizio ${f.start === today ? 'oggi' : isISO(f.start) ? fmtDay(f.start) : '…'}`;
+    $('[data-delta-out]', s.el).textContent = f.delta;
+    $('[data-f=date]', s.el).classList.toggle('nodate', !f.date);
+    const box = $('.prev', s.el), err = check();
+    if (err.date || err.total || err.initial || err.start) {
+      const msg = (f.date && err.date) || err.initial || (f.start && err.start);
+      box.innerHTML = `<small>${msg || 'Con data e pagine vedi subito il piano'}</small>`; return;
+    }
+    const e = input(); if (old) e.initial = L.doneThrough({ ...old, ...e }, addDays(today, -1));
+    const p = L.preview(e, settings, today);
+    const fix = p.kind === 'nodays' ? `<div class="note" style="text-align:left;margin-top:8px">${p.delta !== null || p.freeDays.length ? V.fixes(p, '') : '<small>L’esame è troppo vicino: potrai comunque segnare le pagine.</small>'}</div>` : '';
+    box.innerHTML = `${previewText(p)}${p.kind === 'ok' ? `<small>${days(p.days)} di studio${f.delta ? `, poi ${days(f.delta)} di ripasso` : ''}</small>` : fix}`;
+  };
+  const errors = err => {
+    for (const el of s.el.querySelectorAll('[data-f]')) {
+      const m = err[el.dataset.f], em = $('em', el);
+      el.classList.toggle('err', !!m); em.hidden = !m; em.textContent = m ?? '';
+    }
+  };
+  s.el.addEventListener('input', ev => {
+    const { name } = ev.target; if (!(name in f)) return;
+    if (name === 'total' || name === 'initial') ev.target.value = ev.target.value.replace(/\D/g, '');
+    f[name] = ev.target.value;
+    const box = ev.target.closest('[data-f]'); box.classList.remove('err'); $('em', box).hidden = true;
+    refresh();
+  });
+  s.el.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.matches('input')) ev.target.blur(); });
+  s.el.addEventListener('click', ev => {
+    const b = ev.target.closest('button'); if (!b) return;
+    if (b.dataset.delta) f.delta = Math.min(60, Math.max(0, f.delta + Number(b.dataset.delta)));
+    else if (b.dataset.color) {
+      f.color = Number(b.dataset.color);
+      s.el.querySelectorAll('[data-color]').forEach(x => x.setAttribute('aria-pressed', x === b));
+    } else if (b.dataset.act === 'fix-delta') { ev.stopPropagation(); f.delta = Number(b.dataset.n); }
+    else if (b.dataset.act === 'fix-free') { ev.stopPropagation(); settings = L.suggestFix(input(), settings, today).freeDays.reduce((x, d) => L.setDayFree(x, d, false), settings); }
+    else if ('save' in b.dataset) return save();
+    else return;
+    refresh();
+  });
+  const save = () => {
+    const err = check(); errors(err);
+    const bad = Object.keys(err)[0];
+    if (bad) {
+      const el = $(`[name=${bad}]`, s.el), det = el.closest('details');
+      if (det) det.open = true;
+      el.focus(); el.scrollIntoView({ block: 'center' });
+      return;
+    }
+    const data = { name: f.name.trim(), color: f.color, ...input() };
+    const base = settings === state.settings ? state : L.applySettings(state, settings, today);
+    if (old) commit({ ...base, exams: base.exams.map(x => (x.id === id ? L.editExam(x, data, settings, today) : x)) });
+    else {
+      commit({ ...base, exams: [...base.exams, L.createExam({ id: newId(), ...data }, settings, today)], meta: { ...base.meta, firstUse: base.meta.firstUse ?? today } });
+      tab = 'today'; render(); scrollTo(0, 0);
+      requestPersist();
+    }
+    s.close();
+  };
+  refresh();
+  if (!old) $('[name=name]', s.el).focus();
+}
+
+/* ---------- backup ---------- */
+
+const canShare = file => { try { return !!navigator.canShare?.({ files: [file] }); } catch { return false; } };
+async function exportBackup() {
+  const meta = { ...state.meta, lastBackup: today, backupSnooze: null };
+  const text = JSON.stringify({ app: 'segnalibro', exportedAt: today, ...state, meta }, null, 1);
+  const name = `segnalibro-${today}.json`;
+  const file = new File([text], name, { type: 'application/json' });
+  if (canShare(file)) {
+    try { await navigator.share({ files: [file] }); }
+    catch (e) { if (e.name !== 'AbortError') toast('Condivisione non riuscita. Riprova.'); return; }
+  } else {
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+  }
+  commit({ ...state, meta: { ...state.meta, lastBackup: today, backupSnooze: null } });
+  toast('Backup fatto');
+}
+
+function importBackup() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.json,application/json', hidden: true });
+  document.body.append(input); // iOS: deve stare nel documento
+  input.oncancel = () => input.remove();
+  input.onchange = async () => {
+    const file = input.files[0]; input.remove();
+    if (!file) return;
+    let next, raw;
+    try {
+      if (file.size > 2e7) throw new Error('Il file è troppo grande.');
+      try { raw = JSON.parse(await file.text()); } catch { throw new Error('Questo file non è un backup di Segnalibro.'); }
+      next = L.parseState(raw);
+    } catch (e) { toast(e.message, { ms: 7000 }); return; }
+    const n = next.exams.length, when = isISO(raw.exportedAt) ? ` (${fmtYear(raw.exportedAt)})` : '';
+    const ok = (!blocked && !state.exams.length) || await confirmSheet({ title: 'Sostituire i dati?', text: `Il backup${when} contiene ${n} ${n === 1 ? 'esame' : 'esami'} e prende il posto di quelli attuali.`, yes: 'Sostituisci', danger: true });
+    if (!ok) return;
+    const before = state, wasBlocked = blocked;
+    blocked = false;
+    next.meta.firstUse ??= today;
+    commit(next);
+    toast('Backup ripristinato', wasBlocked ? {} : { action: 'Annulla', onAction: () => commit(before), ms: 9000 });
+  };
+  input.click();
+}
+
+const requestPersist = async () => { env.persisted = await db.persist(); if (tab === 'settings') render(); };
+
+/* ---------- azioni ---------- */
+
+let guideV = 27, guideSheet;
+const actions = {
+  tab: b => { tab = b.dataset.tab; if (tab === 'calendar') month = today.slice(0, 7); render(); scrollTo(0, 0); },
+  new: () => openForm(),
+  add: b => { const e = exam(b.dataset.id); logPages(e.id, today, (e.log[today] ?? 0) + Number(b.dataset.n)); },
+  all: b => { const e = exam(b.dataset.id); logPages(e.id, today, Math.max(e.log[today] ?? 0, L.quotaOn(e, today))); },
+  number: b => openNumber(b.dataset.id),
+  open: b => openDetail(b.dataset.id),
+  edit: b => openForm(b.dataset.id),
+  async delete(b) {
+    const e = exam(b.dataset.id);
+    if (!await confirmSheet({ title: `Eliminare ${e.name}?`, text: 'Si cancellano anche tutte le pagine segnate per questo esame.', yes: 'Elimina', danger: true })) return;
+    const before = state;
+    commit({ ...state, exams: state.exams.filter(x => x.id !== e.id) });
+    setTimeout(() => toast('Esame eliminato', { action: 'Annulla', onAction: () => commit(before) }), 220);
+  },
+  month: b => { month = Number(b.dataset.n) ? V.shiftMonth(month, Number(b.dataset.n)) : today.slice(0, 7); render(); },
+  day: b => { const { d } = b.dataset; sheet({ title: fmtFull(d), draw: () => V.daySheet(state, d, today) }); },
+  'free-day': b => {
+    const { d } = b.dataset, free = !L.isFree(state.settings, d);
+    changeSettings(L.setDayFree(state.settings, d, free), free ? 'Giorno libero' : 'Giorno di studio');
+  },
+  'day-step': b => {
+    const { id, d, n } = b.dataset, e = exam(id);
+    logPages(id, d, Math.max(0, (e.log[d] ?? 0) + Number(n)), { quiet: true });
+    $(`[data-act=day-step][data-id="${id}"][data-n="${n}"]`, sheets.at(-1)?.el)?.focus({ preventScroll: true });
+  },
+  weekday: b => changeSettings(L.toggleFreeWeekday(state.settings, Number(b.dataset.n)), 'Piano aggiornato'),
+  'fix-delta': b => {
+    const before = state, n = Number(b.dataset.n);
+    commit(replaceExam(L.editExam(exam(b.dataset.id), { delta: n }, state.settings, today)));
+    toast(`Ripasso: ${days(n)}`, { action: 'Annulla', onAction: () => commit(before) });
+  },
+  'fix-free': b => {
+    const { freeDays } = L.suggestFix(exam(b.dataset.id), state.settings, today);
+    changeSettings(freeDays.reduce((s, d) => L.setDayFree(s, d, false), state.settings), 'Piano aggiornato');
+  },
+  export: exportBackup, import: importBackup,
+  snooze: () => commit({ ...state, meta: { ...state.meta, backupSnooze: addDays(today, 2) } }),
+  guide: () => { guideSheet = openSheet({ title: 'Notifica giornaliera', tall: true, draw: () => V.guide(guideV) }); },
+  'guide-v': b => { guideV = Number(b.dataset.n); guideSheet.redraw(); },
+  async copy() {
+    try { await navigator.clipboard.writeText(V.NOTIFY_TEXT); toast('Copiato'); } catch { toast('Tieni premuto sul testo per copiarlo'); }
+  },
+  install: () => openSheet({ title: 'Installa', tall: true, draw: () => `<div class="sb">${V.gate().replace(/<button[\s\S]*?<\/button>/, '')}</div>` }),
+  'skip-install': () => { sessionStorage.setItem('browser', '1'); render(); },
+  async update() {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      await reg.update();
+      if (!reg.installing && !reg.waiting) toast('Hai già l’ultima versione');
+      else if (reg.waiting) offerUpdate(reg);
+    } catch { toast('Non riesco a controllare. Sei offline?'); }
+  },
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (b) actions[b.dataset.act]?.(b);
+});
+document.addEventListener('change', e => {
+  const i = e.target; if (!i.matches('[data-day-input]')) return;
+  const v = i.value.replace(/\D/g, '');
+  logPages(i.dataset.id, i.dataset.d, v === '' ? null : Number(v), { quiet: true });
+});
+
+/* ---------- tempo, tastiera, aggiornamenti ---------- */
+
+function checkDay() {
+  const now = todayISO();
+  if (now === today) return;
+  if (month === today.slice(0, 7)) month = now.slice(0, 7);
+  today = now; render(); sheets.forEach(s => s.redraw());
+}
+setInterval(checkDay, 30000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  checkDay();
+  navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
+});
+
+const vv = window.visualViewport;
+const kb = () => document.documentElement.style.setProperty('--kb', `${Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop))}px`);
+vv?.addEventListener('resize', kb); vv?.addEventListener('scroll', kb);
+
+let offered, reloading = false;
+function offerUpdate(reg) {
+  if (offered?.isConnected) return;
+  offered = toast('Nuova versione disponibile', { action: 'Aggiorna', sticky: true, onAction: () => { reloading = true; reg.waiting?.postMessage('SKIP_WAITING'); } });
+}
+async function startWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading) location.reload(); });
+  const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+  if (reg.waiting && navigator.serviceWorker.controller) offerUpdate(reg);
+  reg.addEventListener('updatefound', () => {
+    const w = reg.installing;
+    w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offerUpdate(reg); });
+  });
+}
+
+/* ---------- avvio ---------- */
+
+try {
+  const saved = await db.load('state');
+  if (saved) state = L.parseState(saved);
+  render();
+  if (state.exams.length) requestPersist();
+} catch (e) {
+  // Non sovrascrivere mai dati che non si riescono a leggere.
+  blocked = true;
+  view.innerHTML = `<div class="stack"><h1>Dati non leggibili</h1><p>${esc(e.message ?? '')}</p><p class="muted">Chiudi e riapri l’app. Se non basta, ripristina un backup: i dati presenti non vengono toccati finché non lo fai.</p>
+    <button class="btn main" data-act="import">Ripristina un backup</button></div>`;
+}
+startWorker().catch(() => {});

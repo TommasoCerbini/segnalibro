@@ -1,0 +1,4 @@
+node_modules/
+# Mai pubblicare i backup con i dati personali
+segnalibro-*.json
+*.backup.json

@@ -1,0 +1,213 @@
+// Le quattro schermate: ricevono lo stato e restituiscono HTML.
+import { addDays, diffDays, fromISO, toISO, weekday } from './dates.js';
+import * as L from './logic.js';
+import { countdown, days, esc, fmtDay, fmtFull, fmtMonth, fmtYear, gapText, il, pages } from './format.js';
+import { chart, icon } from './ui.js';
+
+const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.name.localeCompare(b.name));
+export const active = (st, today) => st.exams.filter(e => !L.isPast(e, today)).sort(byDate);
+const archive = (st, today) => st.exams.filter(e => L.isPast(e, today)).sort(byDate).reverse();
+
+const gapLine = (e, today) => { const g = L.gap(e, today); return `<p class="small ${g < 0 ? 'warn' : 'muted'}">${gapText(g)}</p>`; };
+const quick = e => `<div class="quick">${[1, 5, 10].map(n => `<button data-act="add" data-id="${e.id}" data-n="${n}" aria-label="Aggiungi ${pages(n)}, ${esc(e.name)}">+${n}</button>`).join('')}
+  <button data-act="number" data-id="${e.id}" aria-label="Scrivi il numero di pagine, ${esc(e.name)}">${icon('pen')}</button></div>`;
+
+export function fixes(fix, id) {
+  const out = [];
+  if (fix.delta !== null) out.push(`<button class="btn" data-act="fix-delta" data-id="${id}" data-n="${fix.delta}">${fix.delta ? `Riduci il ripasso a ${days(fix.delta)}` : 'Togli i giorni di ripasso'}</button>`);
+  if (fix.freeDays.length) out.push(`<button class="btn" data-act="fix-free" data-id="${id}">${fix.freeDays.length === 1 ? `Studia anche ${il(fmtDay(fix.freeDays[0]))}` : `Studia anche nei ${fix.freeDays.length} giorni liberi`}</button>`);
+  return out.join('');
+}
+
+function todayCard(e, st, today) {
+  const status = L.status(e, today), quota = L.quotaOn(e, today), done = e.log[today] ?? 0, left = L.remaining(e);
+  const head = sub => `<header><i class="mark"></i><h2>${esc(e.name)}</h2><span class="days">${countdown(today, e.date)}</span>${sub}</header>`;
+  const card = html => `<section class="card exam c${e.color}">${html}</section>`;
+  const mark = `<button class="link" data-act="number" data-id="${e.id}">${icon('plus')}Segna pagine</button>`;
+
+  if (status === 'study') {
+    const ok = done >= quota;
+    return card(`${head(gapLine(e, today))}
+      <div class="today"><span class="num">${quota} <small>${quota === 1 ? 'pagina' : 'pagine'}</small></span><span class="muted">${done} ${done === 1 ? 'fatta' : 'fatte'}</span></div>
+      <div class="bar"><i style="--p:${Math.min(1, done / quota)}"></i></div>
+      ${left ? quick(e) : ''}
+      ${ok ? `<div class="okrow pop">${icon('check')}${left ? 'Fatto per oggi' : 'Programma finito'}</div>`
+        : `<button class="btn main" data-act="all" data-id="${e.id}">Fatto tutto</button>`}`);
+  }
+  if (status === 'nodays') {
+    const fix = L.suggestFix(e, st.settings, today), any = fix.delta !== null || fix.freeDays.length;
+    return card(`${head(`<p class="small muted">${done ? `Oggi ${pages(done)}` : `Ripasso ${days(e.delta)}`}</p>`)}
+      <div class="note"><b>${left === 1 ? 'Resta 1 pagina' : `Restano ${left} pagine`}, ma non ci sono giorni di studio.</b>${any ? fixes(fix, e.id) : '<span>L’esame è troppo vicino per ripartire le pagine: segna quelle che riesci a fare.</span>'}</div>
+      ${quick(e)}`);
+  }
+  const next = Object.entries(L.forecast(e, today)).filter(([d, n]) => d > today && n).sort()[0];
+  const text = {
+    exam: 'Oggi è il giorno. In bocca al lupo!',
+    done: L.isReviewDay(e, today) ? 'Pagine finite. Oggi si ripassa.' : 'Pagine finite in anticipo.',
+    free: next ? `Oggi libero. Riprendi ${diffDays(today, next[0]) === 1 ? 'domani' : fmtFull(next[0]).toLowerCase()} con ${pages(next[1])}.` : 'Oggi libero.',
+    future: `Inizi ${countdown(today, e.start)}${next ? ` con ${pages(next[1])}` : ''}.`,
+  }[status];
+  return card(`${head(`<p class="small muted">${text}</p>`)}${done ? `<p class="small">Oggi hai fatto ${pages(done)}.</p>` : ''}${left ? `<div>${mark}</div>` : ''}`);
+}
+
+export function viewToday(st, today) {
+  const exams = active(st, today);
+  if (!exams.length) return {
+    html: `<div class="empty"><div class="big"></div><h1>${st.exams.length ? 'Nessun esame in arrivo' : 'Il tuo prossimo esame?'}</h1>
+      <p class="muted">Inserisci data e pagine: il piano giorno per giorno lo fa Segnalibro.</p></div>`,
+    cta: ['new', 'Aggiungi esame'],
+  };
+  const s = L.daySummary(exams, today);
+  const title = s.complete ? 'Giornata completata' : s.quota ? (s.quota === 1 ? 'pagina oggi' : 'pagine oggi') : 'Oggi niente pagine';
+  const sub = s.complete ? `${pages(s.done)} ${s.done === 1 ? 'fatta' : 'fatte'}` : s.quota ? (s.done ? `${s.done} fatte, ${s.left === 1 ? 'resta' : 'restano'} ${s.left}` : exams.length > 1 ? `in ${exams.length} esami` : 'Si comincia') : s.done ? `${pages(s.done)} in più` : exams.some(e => L.status(e, today) === 'nodays') ? 'Guarda l’avviso qui sotto' : 'Puoi riposare';
+  const rank = e => ({ study: L.quotaOn(e, today) > (e.log[today] ?? 0) ? 1 : 3, nodays: 2, exam: 0 }[L.status(e, today)] ?? 4);
+  const cards = exams.map((e, i) => [rank(e), i, e]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return {
+    html: `<div class="head"><div><p class="muted">${fmtFull(today)}</p><h1>Oggi</h1></div></div><div class="stack">
+      <section class="hero" aria-label="Totale di oggi"><span class="num${s.quota > 999 ? ' long' : ''}">${s.quota}</span><b>${title}</b><p>${sub}</p>
+        <div class="ribbon" aria-hidden="true"><i></i><i style="--p:${s.progress}"></i></div></section>
+      ${L.backupDue(st, today) ? `<section class="note calm"><b>È ora di un backup</b><span class="small">Bastano due tocchi per non rischiare di perdere i dati.</span><div class="row2"><button class="btn" data-act="export">Fai backup</button><button class="btn" data-act="snooze">Più tardi</button></div></section>` : ''}
+      ${cards.map(c => todayCard(c[2], st, today)).join('')}</div>`,
+  };
+}
+
+/* ---------- calendario ---------- */
+
+export function viewCalendar(st, today, month) {
+  const [y, m] = month.split('-').map(Number), first = `${month}-01`;
+  const n = new Date(y, m, 0, 12).getDate();
+  const fc = new Map(st.exams.map(e => [e.id, L.isPast(e, today) ? {} : L.forecast(e, today)]));
+  let planned = 0, done = 0, cells = '';
+  for (let i = 0; i < n; i++) {
+    const d = addDays(first, i);
+    let p = 0, k = 0, ex, rev;
+    for (const e of st.exams) {
+      if (e.date === d) ex = e;
+      if (L.isReviewDay(e, d)) rev ??= e;
+      k += e.log[d] ?? 0;
+      p += d <= today ? L.quotaOn(e, d) : fc.get(e.id)[d] ?? 0;
+    }
+    planned += p; done += k;
+    const free = L.isFree(st.settings, d), past = d < today;
+    const cls = ['cell', d === today && 'now', ex ? `ex c${ex.color}` : rev ? `rev c${rev.color}` : free && 'free',
+      p > 0 && d <= today && k >= p && 'ok', past && p > 0 && k < p && 'miss'].filter(Boolean).join(' ');
+    const tag = ex ? 'Esame' : rev && !p && !k ? 'Ripasso' : free && !p && !k ? 'Libero' : '';
+    const val = d <= today && (p || k) ? `<span class="v">${k}</span>${p ? `<span>di ${p}</span>` : ''}` : p ? `<span class="v">${p}</span>` : '';
+    const label = [fmtFull(d), ex && `esame ${ex.name}`, rev && 'ripasso', free && 'libero', d <= today && k && `${k} fatte`, p && `${p} previste`].filter(Boolean).join(', ');
+    cells += `<button class="${cls}" ${i ? '' : `style="grid-column:${weekday(d) + 1}"`} data-act="day" data-d="${d}" aria-label="${esc(label)}"><b>${i + 1}</b>${tag && val ? `<span>${tag}</span>${val.split('</span>')[0]}</span>` : tag ? `<span>${tag}</span>` : val}</button>`;
+  }
+  return {
+    html: `<div class="month"><h1>${fmtMonth(first)}</h1>${month !== today.slice(0, 7) ? '<button class="link" data-act="month" data-n="0">Oggi</button>' : ''}
+      <button class="icon" data-act="month" data-n="-1" aria-label="Mese precedente">${icon('left')}</button><button class="icon" data-act="month" data-n="1" aria-label="Mese successivo">${icon('right')}</button></div>
+      <div class="cal">${['L', 'M', 'M', 'G', 'V', 'S', 'D'].map(x => `<span class="wd" aria-hidden="true">${x}</span>`).join('')}${cells}</div>
+      <p class="muted small sum">${planned || done ? `Questo mese: ${done} fatte su ${planned} previste. ` : ''}Tocca un giorno per renderlo libero o correggere le pagine.</p>`,
+  };
+}
+export const shiftMonth = (month, n) => { const [y, m] = month.split('-').map(Number); return toISO(new Date(y, m - 1 + n, 1, 12)).slice(0, 7); };
+
+/** Esami da mostrare nel foglio di un giorno. */
+export const examsOn = (st, d, today) => st.exams.filter(e => d <= e.date &&
+  (d === today || L.hasLog(e, d) || d >= e.start) && (d <= today || L.plannedOn(e, d, today) > 0 || L.isReviewDay(e, d) || e.date === d)).sort(byDate);
+
+export function daySheet(st, d, today) {
+  const free = L.isFree(st.settings, d), list = examsOn(st, d, today);
+  const toggle = d >= today ? `<div class="line"><div><b id="lf">Giorno libero</b><p class="small muted">${free ? 'Non si studia, per nessun esame' : 'Il piano si ricalcola da solo'}</p></div><button class="sw" role="switch" aria-checked="${free}" aria-labelledby="lf" data-act="free-day" data-d="${d}"></button></div>` : '';
+  const rows = list.map(e => {
+    const p = L.plannedOn(e, d, today);
+    if (e.date === d) return `<div class="line c${e.color}"><div><b>${esc(e.name)}</b><p class="small muted">Giorno dell’esame</p></div></div>`;
+    const info = p ? `${p} previste` : L.isReviewDay(e, d) ? 'Ripasso' : 'Nessuna pagina prevista';
+    return `<div class="line"><div><b>${esc(e.name)}</b><p class="small muted">${info}</p></div>${d <= today ? `<div class="step">
+      <button data-act="day-step" data-id="${e.id}" data-d="${d}" data-n="-1" aria-label="Una pagina in meno">${icon('minus')}</button>
+      <input inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="–" value="${e.log[d] ?? ''}" data-day-input data-id="${e.id}" data-d="${d}" aria-label="Pagine fatte, ${esc(e.name)}">
+      <button data-act="day-step" data-id="${e.id}" data-d="${d}" data-n="1" aria-label="Una pagina in più">${icon('plus')}</button></div>` : ''}</div>`;
+  }).join('');
+  return `<div class="sb">${toggle}${rows ? `${d <= today && list.some(e => e.date !== d) ? '<p class="muted small">Pagine fatte</p>' : ''}${rows}` : `<p class="muted">${st.exams.length ? 'Nessuno studio previsto.' : 'Nessun esame inserito.'}</p>`}</div>`;
+}
+
+/* ---------- esami ---------- */
+
+const item = (e, today) => {
+  const done = L.totalDone(e), left = L.remaining(e);
+  return `<button class="card item c${e.color}" data-act="open" data-id="${e.id}"><header><i class="mark"></i><h2>${esc(e.name)}</h2><span class="days">${countdown(today, e.date)}</span>
+    <p class="small muted">${L.isPast(e, today) ? '' : `${fmtYear(e.date)} · `}${left ? `${done} di ${e.total} pagine` : `${pages(e.total)}, tutte fatte`}</p></header><div class="bar"><i style="--p:${done / e.total}"></i></div></button>`;
+};
+export function viewExams(st, today) {
+  const a = active(st, today), old = archive(st, today);
+  return {
+    html: `<div class="head"><h1>Esami</h1></div><div class="stack">${a.map(e => item(e, today)).join('') || '<p class="muted card">Nessun esame in programma. Aggiungi il primo: servono nome, data e pagine.</p>'}
+      ${old.length ? `<details><summary>Archivio (${old.length})${icon('right')}</summary><div class="stack">${old.map(e => item(e, today)).join('')}</div></details>` : ''}</div>`,
+    cta: ['new', 'Aggiungi esame'],
+  };
+}
+
+export function detail(e, st, today) {
+  const past = L.isPast(e, today), done = L.totalDone(e), left = L.remaining(e), st8 = L.status(e, today);
+  const next = Object.entries(past ? {} : L.forecast(e, today)).filter(([d, n]) => n && (d > today || !L.hasLog(e, today))).sort()[0];
+  const cp = L.currentPlan(e), all = [...new Set([...e.plans.flatMap(p => Object.keys(p.days)), ...Object.keys(e.log)])].sort()
+    .filter(d => L.hasLog(e, d) || L.plannedOn(e, d, today));
+  return `<div class="sb c${e.color}">
+    <p class="muted">${fmtFull(e.date)} · ${countdown(today, e.date)}</p>
+    <div class="stats"><div><span class="num">${done}</span>fatte</div><div><span class="num">${left}</span>rimaste</div><div><span class="num">${next ? next[1] : 0}</span>al giorno</div></div>
+    ${st8 === 'nodays' ? `<div class="note"><b>Non ci sono giorni di studio per le pagine rimaste.</b>${fixes(L.suggestFix(e, st.settings, today), e.id)}</div>` : ''}
+    <section class="card chart"><h2>${past || !left ? 'Pagine cumulate' : gapText(L.gap(e, today))}</h2>
+      <div class="legend"><span class="p"><i></i>piano iniziale</span><span><i></i>pagine fatte</span></div>
+      ${chart(e, today)}<p class="small muted" data-read>${e.delta ? `In grigio: ${days(e.delta)} di ripasso. ` : ''}Tocca il grafico per i valori.</p></section>
+    ${e.plans.length > 1 ? `<p class="small muted">Piano ricalcolato ${il(fmtYear(cp.since))}, dopo una modifica.</p>` : ''}
+    <details class="card" style="padding-block:6px"><summary>Giorno per giorno${icon('right')}</summary><table><tr><th>Giorno</th><th>Previste</th><th>Fatte</th></tr>
+      ${all.map(d => `<tr><td>${fmtDay(d)}</td><td>${L.plannedOn(e, d, today) || '–'}</td><td>${d <= today ? e.log[d] ?? (d < today ? 0 : '–') : ''}</td></tr>`).join('')}</table></details>
+    <button class="btn main" data-act="edit" data-id="${e.id}">Modifica</button>
+    <button class="btn danger" data-act="delete" data-id="${e.id}">Elimina esame</button></div>`;
+}
+
+/* ---------- impostazioni ---------- */
+
+const WD = ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'];
+export function viewSettings(st, today, env) {
+  const f = st.settings.freeWeekdays, single = st.settings.freeDates.filter(d => d >= today);
+  return {
+    html: `<div class="head"><h1>Impostazioni</h1></div><div class="stack">
+    <section class="card stack"><div><h2>Giorni liberi</h2><p class="muted small">${f.length === 7 ? 'Tutti: così non resta tempo per studiare' : f.length ? `Ogni ${f.map(i => WD[i]).join(', ')}` : 'Nessuno: si studia tutta la settimana'}</p></div>
+      <div class="week">${WD.map((w, i) => `<button data-act="weekday" data-n="${i}" aria-pressed="${f.includes(i)}" aria-label="${w}">${w[0].toUpperCase()}</button>`).join('')}</div>
+      <p class="muted small">${single.length ? `Più ${single.length === 1 ? il(fmtDay(single[0])) : `i giorni ${single.slice(0, 6).map(fmtDay).join(', ')}`}${single.length > 6 ? '…' : ''}.` : 'Per una singola data, toccala nel calendario.'}</p></section>
+    <section class="card group"><button class="nav" data-act="guide">${icon('bell')}<span>Notifica giornaliera<small>Guida passo passo</small></span>${icon('right')}</button></section>
+    <section class="card group">
+      <button class="nav" data-act="export">${icon('share')}<span>Fai un backup<small>${st.meta.lastBackup ? `Ultimo: ${fmtYear(st.meta.lastBackup)}` : 'Mai fatto'}</small></span></button>
+      <button class="nav" data-act="import">${icon('down')}<span>Ripristina un backup<small>Scegli il file JSON salvato</small></span></button>
+      ${env.standalone ? '' : `<button class="nav" data-act="install">${icon('phone')}<span>Installa sull’iPhone</span>${icon('right')}</button>`}</section>
+    <p class="muted small" style="padding:0 4px">I dati restano solo su questo telefono${env.persisted ? ', in archiviazione protetta' : ''}. Se elimini l’app dalla schermata Home si cancellano: fai prima un backup.</p>
+    <div><button class="link" data-act="update">${icon('refresh')}Cerca aggiornamenti</button></div></div>`,
+  };
+}
+
+export const NOTIFY_TEXT = 'Apri l’app e segna le pagine di oggi';
+export function guide(v) {
+  const steps = v === 27 ? [
+    'Apri l’app <b>Comandi</b> (Comandi Rapidi) e tocca <b>+</b> per creare un nuovo comando.',
+    'Cerca l’azione <b>Mostra notifica</b> e aggiungila. Come testo incolla la frase copiata qui sopra.',
+    'Tra le azioni apri la categoria <b>Automazione</b> e scegli <b>Ora del giorno</b>.',
+    'Imposta l’orario che preferisci, ripetizione <b>ogni giorno</b>.',
+    'Scegli <b>Esegui immediatamente</b>, così parte senza chiederti conferma.',
+    'Dai un nome al comando e salva.',
+  ] : [
+    'Apri l’app <b>Comandi</b> (Comandi Rapidi) e tocca <b>Automazione</b> in basso.',
+    'Tocca <b>+</b>, poi scegli <b>Ora del giorno</b>.',
+    'Imposta l’orario, <b>Ogni giorno</b> ed <b>Esegui immediatamente</b>. Tocca <b>Avanti</b>.',
+    'Scegli <b>Nuova automazione vuota</b>.',
+    'Cerca l’azione <b>Mostra notifica</b> e aggiungila. Come testo incolla la frase copiata qui sopra.',
+    'Tocca <b>Fine</b>.',
+  ];
+  return `<div class="sb"><p>Su iPhone un’app web senza server non può programmare notifiche. Lo fa Comandi Rapidi al posto suo: lo imposti una volta sola.</p>
+    <div class="line"><div><p class="small muted">Testo della notifica</p><b>${NOTIFY_TEXT}</b></div><button class="btn" style="width:auto;min-height:48px;flex:none" data-act="copy">Copia</button></div>
+    <div class="seg"><button data-act="guide-v" data-n="27" aria-pressed="${v === 27}">iOS 27</button><button data-act="guide-v" data-n="26" aria-pressed="${v !== 27}">iOS 26 o prima</button></div>
+    <ol class="guide">${steps.map(s => `<li>${s}</li>`).join('')}</ol>
+    <div class="note"><b>Aggiungi solo la notifica</b><span>Non usare “Apri URL”: il link si aprirebbe in Safari, dove i dati sono separati da quelli dell’app sulla schermata Home. Quando arriva l’avviso, apri tu Segnalibro dalla sua icona.</span></div>
+    <p class="small muted">I nomi dei pulsanti possono cambiare un po’ da una versione di iOS all’altra.</p></div>`;
+}
+
+export const gate = () => `<div class="gate"><img src="./icons/icon-192.png" alt="" width="76" height="76"><div><h1>Installa Segnalibro</h1>
+  <p class="muted" style="margin-top:8px">Fallo prima di inserire gli esami: l’app sulla schermata Home ha dati separati da Safari.</p></div>
+  <ol class="guide"><li>In Safari tocca <b>Condividi</b> ${icon('share')}. Se non lo vedi, tocca prima ${icon('more')}.</li>
+  <li>Scorri e tocca <b>Aggiungi alla schermata Home</b> ${icon('addbox')}.</li>
+  <li>Lascia attivo <b>Apri come app web</b>, se compare, e tocca <b>Aggiungi</b>.</li>
+  <li>Chiudi Safari e apri <b>Segnalibro</b> dalla schermata Home.</li></ol>
+  <button class="link" data-act="skip-install" style="justify-self:center">Continua comunque nel browser</button></div>`;
