@@ -169,7 +169,7 @@ export function viewSettings(st, today, env) {
     <section class="card stack"><div><h2>Giorni liberi</h2><p class="muted small">${f.length === 7 ? 'Tutti: così non resta tempo per studiare' : f.length ? `Ogni ${f.map(i => WD[i]).join(', ')}` : 'Nessuno: si studia tutta la settimana'}</p></div>
       <div class="week">${WD.map((w, i) => `<button data-act="weekday" data-n="${i}" aria-pressed="${f.includes(i)}" aria-label="${w}">${w[0].toUpperCase()}</button>`).join('')}</div>
       <p class="muted small">${single.length ? `Più ${single.length === 1 ? il(fmtDay(single[0])) : `i giorni ${single.slice(0, 6).map(fmtDay).join(', ')}`}${single.length > 6 ? '…' : ''}.` : 'Per una singola data, toccala nel calendario.'}</p></section>
-    <section class="card group"><button class="nav" data-act="guide">${icon('bell')}<span>Notifica giornaliera<small>Guida passo passo</small></span>${icon('right')}</button></section>
+    <section class="card group"><button class="nav" data-act="reminder">${icon('bell')}<span>Notifica giornaliera<small>${env.push ? `Ogni giorno alle ${esc(env.push.time)}` : 'Non attiva'}</small></span>${icon('right')}</button></section>
     <section class="card group">
       <button class="nav" data-act="export">${icon('share')}<span>Fai un backup<small>${st.meta.lastBackup ? `Ultimo: ${fmtYear(st.meta.lastBackup)}` : 'Mai fatto'}</small></span></button>
       <button class="nav" data-act="import">${icon('down')}<span>Ripristina un backup<small>Scegli il file JSON salvato</small></span></button>
@@ -177,6 +177,20 @@ export function viewSettings(st, today, env) {
     <p class="muted small" style="padding:0 4px">I dati restano solo su questo telefono${env.persisted ? ', in archiviazione protetta' : ''}. Se elimini l’app dalla schermata Home si cancellano: fai prima un backup.</p>
     <div><button class="link" data-act="update">${icon('refresh')}Cerca aggiornamenti</button></div></div>`,
   };
+}
+
+/** Foglio del promemoria. p: registrazione salvata o null; ui: { time, code, busy, error }. */
+export function reminder(p, ui) {
+  const err = ui.error ? `<div class="note" role="alert">${ui.error}</div>` : '';
+  const alt = '<button class="link" data-act="guide" style="justify-self:center">Preferisco Comandi Rapidi</button>';
+  if (!ui.supported) return `<div class="sb"><div class="note"><b>Apri Segnalibro dalla schermata Home</b><span>Le notifiche funzionano solo nell’app installata, con iOS 16.4 o successivo.</span></div>${alt}</div>`;
+  const time = `<label class="field"><span>Orario, ogni giorno</span><input type="time" data-push="time" value="${esc(ui.time)}" required></label>`;
+  if (p) return `<div class="sb">${err}${time}<p class="muted small">La notifica ti dice quante pagine mancano. Il testo lo compone l’iPhone: esami e pagine non escono dal telefono.</p>
+    <button class="btn ${ui.time === p.time ? '' : 'main'}" data-act="${ui.time === p.time ? 'push-test' : 'push-save'}" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'Un attimo…' : ui.time === p.time ? 'Invia una prova' : 'Salva orario'}</button>
+    <button class="btn danger" data-act="push-off" ${ui.busy ? 'disabled' : ''}>Disattiva</button></div>`;
+  return `<div class="sb">${err}${time}<label class="field"><span>Codice di attivazione</span><input data-push="code" value="${esc(ui.code)}" placeholder="Te lo dà Claude" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="20"></label>
+    <p class="muted small">Il codice serve una volta sola: impedisce ad altri di usare la tua sveglia.</p>
+    <button class="btn main" data-act="push-on" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'Un attimo…' : 'Attiva notifica'}</button>${alt}</div>`;
 }
 
 export const NOTIFY_TEXT = 'Apri l’app e segna le pagine di oggi';
@@ -196,7 +210,7 @@ export function guide(v) {
     'Cerca l’azione <b>Mostra notifica</b> e aggiungila. Come testo incolla la frase copiata qui sopra.',
     'Tocca <b>Fine</b>.',
   ];
-  return `<div class="sb"><p>Su iPhone un’app web senza server non può programmare notifiche. Lo fa Comandi Rapidi al posto suo: lo imposti una volta sola.</p>
+  return `<div class="sb"><p>In alternativa alla notifica di Segnalibro puoi usare Comandi Rapidi: lo imposti una volta sola.</p>
     <div class="line"><div><p class="small muted">Testo della notifica</p><b>${NOTIFY_TEXT}</b></div><button class="btn" style="width:auto;min-height:48px;flex:none" data-act="copy">Copia</button></div>
     <div class="seg"><button data-act="guide-v" data-n="27" aria-pressed="${v === 27}">iOS 27</button><button data-act="guide-v" data-n="26" aria-pressed="${v !== 27}">iOS 26 o prima</button></div>
     <ol class="guide">${steps.map(s => `<li>${s}</li>`).join('')}</ol>

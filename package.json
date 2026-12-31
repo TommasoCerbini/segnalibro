@@ -6,6 +6,6 @@
     "test": "node tests/run.js",
     "release": "node scripts/release.js",
     "start": "python3 -m http.server 8080",
-    "e2e": "node tests/e2e.cjs"
+    "e2e": "node tests/e2e.cjs & a=$!; node tests/push-e2e.cjs && wait $a"
   }
 }

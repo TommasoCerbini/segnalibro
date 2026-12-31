@@ -1,6 +1,10 @@
 // VERSION e FILES sono scritti da "npm run release": non modificarli a mano.
-const VERSION = 'e6e3326af7';
-const FILES = ["./","./index.html","./manifest.webmanifest","./css/app.css","./js/app.js","./js/dates.js","./js/db.js","./js/format.js","./js/logic.js","./js/ui.js","./js/views.js","./icons/icon-180.png","./icons/icon-192.png","./icons/icon-512.png"];
+const VERSION = '1c7c091328';
+const FILES = ["./","./index.html","./manifest.webmanifest","./css/app.css","./js/app.js","./js/config.js","./js/dates.js","./js/db.js","./js/format.js","./js/logic.js","./js/push.js","./js/reminder.js","./js/ui.js","./js/views.js","./icons/icon-180.png","./icons/icon-192.png","./icons/icon-512.png"];
+// Copia "classica" della logica, generata da "npm run release": serve al testo della notifica.
+// Il file resta uno script classico: le versioni già installate non saprebbero caricare un modulo.
+try { importScripts('./sw-lib.js'); } catch { /* resta il testo generico */ }
+
 const PREFIX = 'segnalibro-';
 const CACHE = PREFIX + VERSION;
 
@@ -14,6 +18,26 @@ self.addEventListener('activate', e => {
 });
 
 self.addEventListener('message', e => { if (e.data === 'SKIP_WAITING') self.skipWaiting(); });
+
+self.addEventListener('push', e => {
+  e.waitUntil((async () => {
+    let title = 'Segnalibro', body = 'Apri l’app e segna le pagine di oggi';
+    try {
+      const { load, parseState, reminderText, todayISO } = self.segnalibro;
+      const saved = await load('state');
+      if (saved) body = reminderText(parseState(saved), todayISO());
+    } catch { /* testo generico */ }
+    await self.registration.showNotification(title, { body, tag: 'oggi', lang: 'it', icon: './icons/icon-192.png' });
+  })());
+});
+
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const [win] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (win) { await win.focus(); win.postMessage('OPEN_TODAY'); } else await self.clients.openWindow('./');
+  })());
+});
 
 self.addEventListener('fetch', e => {
   const { request } = e;

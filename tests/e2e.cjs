@@ -1,4 +1,5 @@
 // Prova dell'app reale a misura iPhone. Schermate in $SHOTS (facoltativo).
+const LIMIT = 8000;
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert');
 const ROOT = path.join(__dirname, '..'), SHOTS = process.env.SHOTS;
@@ -18,7 +19,7 @@ const srv = http.createServer((q, r) => {
   const ctx = async (scheme = 'light', standalone = true, size = { width: 393, height: 852 }) => {
     const c = await browser.newContext({ viewport: size, deviceScaleFactor: 1, isMobile: true, hasTouch: true, colorScheme: scheme, locale: 'it-IT', timezoneId: 'Europe/Rome', acceptDownloads: true });
     if (standalone) await c.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
-    const p = await c.newPage(); p.errs = [];
+    const p = await c.newPage(); p.setDefaultTimeout(LIMIT); p.errs = [];
     p.on('pageerror', e => p.errs.push(e.message)); p.on('console', m => m.type() === 'error' && p.errs.push(m.text()));
     await p.clock.setFixedTime(new Date('2026-12-31T18:00:00+01:00'));
     await p.goto(url); return p;
@@ -91,7 +92,7 @@ const srv = http.createServer((q, r) => {
 
   // impostazioni, guida, backup
   await tab(p, 'settings'); await p.click('[data-act=weekday][data-n="6"]'); await shot(p, '17-impostazioni');
-  await p.click('[data-act=guide]'); await shot(p, '18-guida'); await p.click('dialog [data-close]'); await p.waitForTimeout(300);
+  await p.click('[data-act=reminder]'); await p.waitForTimeout(300); await p.click('[data-act=guide]'); await shot(p, '18-guida'); await p.locator('dialog [data-close]').last().click(); await p.waitForTimeout(300); await p.click('dialog [data-close]'); await p.waitForTimeout(300);
   await p.evaluate(() => { navigator.canShare = () => false; });
   const [dl] = await Promise.all([p.waitForEvent('download'), p.click('[data-act=export]')]);
   const file = await dl.path(), saved = JSON.parse(fs.readFileSync(file));

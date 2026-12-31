@@ -1,13 +1,14 @@
 import { addDays, isISO, todayISO } from './dates.js';
 import * as L from './logic.js';
 import * as db from './db.js';
+import * as Push from './push.js';
 import * as V from './views.js';
 import { days, esc, fmtDay, fmtFull, fmtYear, pages, previewText } from './format.js';
 import { celebrate, chartScrub, confirmSheet, icon, openSheet, toast } from './ui.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view'), tabs = $('#tabs');
-const env = { standalone: navigator.standalone === true || matchMedia('(display-mode: standalone)').matches, persisted: false };
+const env = { standalone: navigator.standalone === true || matchMedia('(display-mode: standalone)').matches, persisted: false, push: null };
 let state = L.emptyState(), today = todayISO(), tab = 'today', month = today.slice(0, 7), sheets = [], blocked = false;
 
 /* ---------- stato ---------- */
@@ -257,6 +258,24 @@ const requestPersist = async () => { env.persisted = await db.persist(); if (tab
 
 /* ---------- azioni ---------- */
 
+const PUSH_ERR = {
+  network: 'Non riesco a collegarmi. Controlla la connessione e riprova.',
+  code: 'Il codice non è corretto. Controllalo e riprova.',
+  server: 'La sveglia non ha risposto bene. Riprova fra poco.',
+  subscribe: 'L’iPhone non ha concesso l’iscrizione alle notifiche. Chiudi e riapri l’app, poi riprova.',
+  denied: '<b>Le notifiche sono bloccate</b><span>Apri le Impostazioni dell’iPhone, poi Notifiche, Segnalibro e attiva Consenti notifiche.</span>',
+};
+let pushUi, pushSheet;
+async function pushDo(job, done) {
+  if (pushUi.busy) return;
+  // la richiesta di permesso deve partire dentro il tocco: prima il lavoro, poi il ridisegno
+  const p = job();
+  pushUi.busy = true; pushUi.error = ''; pushSheet.redraw();
+  try { await p; pushUi.busy = false; pushSheet.redraw(); render(); toast(done); }
+  catch (e) { pushUi.busy = false; pushUi.error = PUSH_ERR[e.kind] ?? PUSH_ERR.server; pushSheet.redraw(); }
+}
+const syncPush = () => Push.sync(env.push, today).then(p => { env.push = p; }).catch(() => {});
+
 let guideV = 27, guideSheet;
 const actions = {
   tab: b => { tab = b.dataset.tab; if (tab === 'calendar') month = today.slice(0, 7); render(); scrollTo(0, 0); },
@@ -296,6 +315,19 @@ const actions = {
   },
   export: exportBackup, import: importBackup,
   snooze: () => commit({ ...state, meta: { ...state.meta, backupSnooze: addDays(today, 2) } }),
+  reminder: () => {
+    pushUi = { supported: Push.supported(), time: env.push?.time ?? '21:00', code: '', busy: false, error: '' };
+    pushSheet = openSheet({ title: 'Notifica giornaliera', draw: () => V.reminder(env.push, pushUi) });
+  },
+  'push-on': () => {
+    if (!pushUi.time) return;
+    const code = pushUi.code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!code) { pushUi.error = 'Scrivi il codice di attivazione.'; pushSheet.redraw(); return; }
+    pushDo(async () => { env.push = await Push.enable(code, pushUi.time, today); }, `Notifica attiva alle ${pushUi.time}`);
+  },
+  'push-save': () => pushUi.time && pushDo(async () => { env.push = await Push.enable(env.push.code, pushUi.time, today); }, `Notifica alle ${pushUi.time}`),
+  'push-test': () => pushDo(() => Push.test(env.push.code), 'Inviata: arriva fra pochi secondi'),
+  'push-off': () => pushDo(async () => { await Push.disable(env.push); env.push = null; }, 'Notifica disattivata'),
   guide: () => { guideSheet = openSheet({ title: 'Notifica giornaliera', tall: true, draw: () => V.guide(guideV) }); },
   'guide-v': b => { guideV = Number(b.dataset.n); guideSheet.redraw(); },
   async copy() {
@@ -316,6 +348,11 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (b) actions[b.dataset.act]?.(b);
 });
+document.addEventListener('input', e => {
+  const k = e.target.dataset?.push; if (!k) return;
+  pushUi[k] = e.target.value;
+  if (k === 'time' && env.push) { pushSheet.redraw(); }
+});
 document.addEventListener('change', e => {
   const i = e.target; if (!i.matches('[data-day-input]')) return;
   const v = i.value.replace(/\D/g, '');
@@ -333,7 +370,7 @@ function checkDay() {
 setInterval(checkDay, 30000);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
-  checkDay();
+  checkDay(); syncPush();
   navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
 });
 
@@ -349,6 +386,7 @@ function offerUpdate(reg) {
 async function startWorker() {
   if (!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloading) location.reload(); });
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'OPEN_TODAY') { tab = 'today'; checkDay(); render(); } });
   const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
   if (reg.waiting && navigator.serviceWorker.controller) offerUpdate(reg);
   reg.addEventListener('updatefound', () => {
@@ -371,3 +409,4 @@ try {
     <button class="btn main" data-act="import">Ripristina un backup</button></div>`;
 }
 startWorker().catch(() => {});
+Push.read().then(p => { env.push = p; if (tab === 'settings') render(); return syncPush(); });

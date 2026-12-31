@@ -1,0 +1,12 @@
+{
+  "name": "segnalibro-sveglia",
+  "main": "src/index.js",
+  "compatibility_date": "2026-04-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "vars": { "APP_URL": "https://tommasocerbini.github.io/segnalibro/" },
+  "durable_objects": { "bindings": [{ "name": "ALARM", "class_name": "Alarm" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Alarm"] }]
+  // Segreti (mai nel repository): PAIR_CODE, VAPID_KEY
+}
