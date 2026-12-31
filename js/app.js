@@ -90,7 +90,7 @@ function openDetail(id) {
 function openNumber(id) {
   const e = exam(id), cur = e.log[today] ?? 0;
   const s = openSheet({
-    title: e.name,
+    title: e.name, typing: true,
     draw: () => `<div class="sb" style="padding-bottom:4px"><label class="muted" for="n">Pagine fatte oggi, in totale</label><input id="n" class="bigin" inputmode="numeric" pattern="[0-9]*" maxlength="5" value="${L.hasLog(e, today) ? cur : ''}" placeholder="0" autocomplete="off"></div>
       <div class="sf"><button class="btn main" data-ok>Salva</button></div>`,
   });
@@ -193,7 +193,7 @@ function openForm(id) {
     if (bad) {
       const el = $(`[name=${bad}]`, s.el), det = el.closest('details');
       if (det) det.open = true;
-      el.focus(); el.scrollIntoView({ block: 'center' });
+      el.focus(); el.scrollIntoView({ block: 'nearest' });
       return;
     }
     const data = { name: f.name.trim(), color: f.color, ...input() };
@@ -207,7 +207,6 @@ function openForm(id) {
     s.close();
   };
   refresh();
-  if (!old) $('[name=name]', s.el).focus();
 }
 
 /* ---------- backup ---------- */
@@ -374,9 +373,18 @@ document.addEventListener('visibilitychange', () => {
   navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
 });
 
-const vv = window.visualViewport;
-const kb = () => document.documentElement.style.setProperty('--kb', `${Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop))}px`);
-vv?.addEventListener('resize', kb); vv?.addEventListener('scroll', kb);
+// Con la tastiera aperta i fogli occupano solo la parte visibile, anche se iOS sposta la pagina.
+const vv = window.visualViewport, html = document.documentElement;
+function fitKeyboard() {
+  if (vv.scale > 1.01) return;
+  const open = html.clientHeight - vv.height > 80;
+  html.classList.toggle('kb', open);
+  html.style.setProperty('--kb', open ? `${Math.max(0, Math.round(html.clientHeight - vv.height - vv.offsetTop))}px` : '0px');
+  if (open) html.style.setProperty('--vvh', `${Math.round(vv.height)}px`); else html.style.removeProperty('--vvh');
+}
+vv?.addEventListener('resize', fitKeyboard); vv?.addEventListener('scroll', fitKeyboard);
+// iOS a volte lascia la pagina spostata dopo aver chiuso la tastiera
+document.addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement?.matches('input')) scrollTo(0, scrollY); }, 60));
 
 let offered, reloading = false;
 function offerUpdate(reg) {

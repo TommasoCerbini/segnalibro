@@ -57,15 +57,16 @@ export function viewToday(st, today) {
       <p class="muted">Inserisci data e pagine: il piano giorno per giorno lo fa Segnalibro.</p></div>`,
     cta: ['new', 'Aggiungi esame'],
   };
-  const s = L.daySummary(exams, today);
+  const s = L.daySummary(exams, today), all = L.overall(exams, today);
   const title = s.complete ? 'Giornata completata' : s.quota ? (s.quota === 1 ? 'pagina oggi' : 'pagine oggi') : 'Oggi niente pagine';
   const sub = s.complete ? `${pages(s.done)} ${s.done === 1 ? 'fatta' : 'fatte'}` : s.quota ? (s.done ? `${s.done} fatte, ${s.left === 1 ? 'resta' : 'restano'} ${s.left}` : exams.length > 1 ? `in ${exams.length} esami` : 'Si comincia') : s.done ? `${pages(s.done)} in più` : exams.some(e => L.status(e, today) === 'nodays') ? 'Guarda l’avviso qui sotto' : 'Puoi riposare';
   const rank = e => ({ study: L.quotaOn(e, today) > (e.log[today] ?? 0) ? 1 : 3, nodays: 2, exam: 0 }[L.status(e, today)] ?? 4);
   const cards = exams.map((e, i) => [rank(e), i, e]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   return {
     html: `<div class="head"><div><p class="muted">${fmtFull(today)}</p><h1>Oggi</h1></div></div><div class="stack">
-      <section class="hero" aria-label="Totale di oggi"><span class="num${s.quota > 999 ? ' long' : ''}">${s.quota}</span><b>${title}</b><p>${sub}</p>
-        <div class="ribbon" aria-hidden="true"><i></i><i style="--p:${s.progress}"></i></div></section>
+      <section class="hero" aria-label="Riepilogo"><div class="now"><span class="num${s.quota > 999 ? ' long' : ''}">${s.quota}</span><b>${title}</b><p>${sub}</p>
+        <div class="ribbon" aria-hidden="true"><i></i><i style="--p:${s.progress}"></i></div></div>
+        <div class="all"><p><b>Totale</b><span>${all.done} di ${all.total} pagine</span><b class="num">${all.percent}%</b></p><div class="bar"><i style="--p:${all.ratio}"></i></div></div></section>
       ${L.backupDue(st, today) ? `<section class="note calm"><b>È ora di un backup</b><span class="small">Bastano due tocchi per non rischiare di perdere i dati.</span><div class="row2"><button class="btn" data-act="export">Fai backup</button><button class="btn" data-act="snooze">Più tardi</button></div></section>` : ''}
       ${cards.map(c => todayCard(c[2], st, today)).join('')}</div>`,
   };

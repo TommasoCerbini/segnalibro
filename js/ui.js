@@ -21,9 +21,9 @@ export const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">
 /* ---------- fogli ---------- */
 
 /** Apre un foglio. `draw` restituisce l'HTML interno e può essere richiamato con sheet.redraw(). */
-export function openSheet({ title, draw, tall = false, onClose }) {
+export function openSheet({ title, draw, tall = false, typing = false, onClose }) {
   const el = document.createElement('dialog');
-  if (tall) el.className = 'tall';
+  el.className = [tall && 'tall', typing && 'typing'].filter(Boolean).join(' ');
   const id = `t${Math.random().toString(36).slice(2)}`;
   el.setAttribute('aria-labelledby', id);
   const sheet = {
@@ -36,6 +36,7 @@ export function openSheet({ title, draw, tall = false, onClose }) {
     },
     close() {
       if (el.classList.contains('closing')) return;
+      if (el.contains(document.activeElement)) document.activeElement.blur(); // chiude la tastiera
       el.classList.add('closing');
       setTimeout(() => { el.close(); el.remove(); onClose?.(); }, 190);
     },

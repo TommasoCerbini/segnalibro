@@ -176,6 +176,13 @@ test('riepilogo di giornata su più esami', () => {
   assert.deepEqual([r.quota, r.done, r.left, r.complete], [34, 30, 17, false]);
 });
 
+test('progresso totale: solo esami non passati, 100% solo alla fine', () => {
+  const a = L.setLog(mk(), '2026-12-31', 165), old = mk({ id: 'b', date: '2027-01-05', total: 50 });
+  assert.deepEqual(L.overall([a, old], '2027-01-06'), { total: 166, done: 165, ratio: 165 / 166, percent: 99 });
+  assert.equal(L.overall([L.setLog(a, '2026-12-31', 166)], '2026-12-31').percent, 100);
+  assert.equal(L.overall([], '2026-12-31').percent, 0);
+});
+
 test('date: cambio ora legale, bisestili, ora tarda', () => {
   assert.equal(addDays('2027-03-27', 1), '2027-03-28'); assert.equal(addDays('2027-03-28', 1), '2027-03-29');
   assert.equal(diffDays('2027-03-01', '2027-04-01'), 31); assert.equal(diffDays('2027-10-01', '2027-11-30'), 60);

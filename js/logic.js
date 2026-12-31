@@ -243,6 +243,14 @@ export function daySummary(exams, today) {
   return { quota, done, left: quota - covered, progress: quota ? covered / quota : 0, complete: quota > 0 && covered === quota };
 }
 
+/** Pagine totali e fatte di tutti gli esami non ancora passati. */
+export function overall(exams, today) {
+  const list = exams.filter(e => !isPast(e, today));
+  const total = list.reduce((n, e) => n + e.total, 0), done = list.reduce((n, e) => n + totalDone(e), 0);
+  // 100% solo quando è davvero tutto fatto
+  return { total, done, ratio: total ? done / total : 0, percent: total ? Math.floor(100 * done / total) : 0 };
+}
+
 /** Punti per il grafico: pagine cumulate a fine giornata. */
 export function series(exam, today) {
   const p = currentPlan(exam);

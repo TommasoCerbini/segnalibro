@@ -24,6 +24,12 @@ const srv = http.createServer((q, r) => {
     await p.clock.setFixedTime(new Date('2026-12-31T18:00:00+01:00'));
     await p.goto(url); return p;
   };
+  // tastiera iOS simulata: si riduce solo la parte visibile, e la pagina può spostarsi
+  const keyboard = (p, h, top = 0) => p.evaluate(([h, top]) => {
+    const v = window.visualViewport;
+    for (const [k, x] of [['height', h], ['offsetTop', top]]) Object.defineProperty(v, k, { configurable: true, get: () => x });
+    v.dispatchEvent(new Event('resize'));
+  }, [h, top]);
   const shot = async (p, n) => { if (SHOTS) { await p.waitForTimeout(450); await p.screenshot({ path: `${SHOTS}/${n}.png` }); } };
   const has = async (p, t, sel = 'body') => { await p.locator(sel).getByText(t).first().waitFor({ timeout: 3000 }); };
   const overflow = async p => assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'scorrimento orizzontale');
@@ -43,12 +49,27 @@ const srv = http.createServer((q, r) => {
   await has(p, 'Circa 17 pagine al giorno fino al 9 gennaio', 'dialog'); await shot(p, '04-form');
   await p.click('dialog summary'); await shot(p, '05-form-opzioni');
   await p.click('[data-save]'); await has(p, 'pagine oggi'); await shot(p, '06-oggi');
-  assert.equal(await p.locator('.hero .num').innerText(), '17');
+  assert.equal(await p.locator('.hero .now .num').innerText(), '17');
+
+  assert.match(await p.locator('.hero .all').innerText(), /0 di 166 pagine\s*0%/);
+
+  // con la tastiera il foglio resta tutto nella parte visibile
+  await p.click('[data-tab=exams]'); await p.click('[data-act=new]'); await p.waitForTimeout(400);
+  assert.equal(await p.evaluate(() => document.activeElement.matches('input')), false, 'la tastiera non deve aprirsi da sola');
+  await p.click('[name=name]');
+  for (const top of [0, 120]) {
+    await keyboard(p, 516, top); await p.waitForTimeout(80);
+    const box = s => p.locator(s).evaluate(e => { const r = e.getBoundingClientRect(); return [r.top, r.bottom]; });
+    const [a, b] = await box('dialog'), [n] = await box('[data-f=name]'), [, save] = await box('[data-save]'), [, tot] = await box('[data-f=total]'), [foot] = await box('.sf');
+    assert.ok(a >= top && b <= top + 516.5 && n > a && save < b && tot <= foot, JSON.stringify({ top, a, b, n, save, tot, foot }));
+    if (!top) await shot(p, '05b-tastiera');
+  }
+  await keyboard(p, 852); await p.click('dialog [data-close]'); await p.waitForTimeout(300); await p.click('[data-tab=today]');
 
   // caso obbligatorio 3
   await p.click('[data-act=add][data-n="10"]');
   await has(p, 'Sei indietro di 7 pagine'); await shot(p, '07-meno7');
-  assert.equal(await p.locator('.hero .num').innerText(), '17');
+  assert.equal(await p.locator('.hero .now .num').innerText(), '17');
   await tab(p, 'calendar');
   assert.match(await p.locator('[data-d="2026-12-31"]').getAttribute('aria-label'), /10 fatte, 17 previste/);
   await p.click('[aria-label="Mese successivo"]');
@@ -57,7 +78,7 @@ const srv = http.createServer((q, r) => {
 
   // giorno dopo: quota 18; giorno libero ricalcola
   await p.clock.setFixedTime(new Date('2027-01-01T08:00:00+01:00')); await p.reload();
-  await has(p, 'pagine oggi'); assert.equal(await p.locator('.hero .num').innerText(), '18');
+  await has(p, 'pagine oggi'); assert.equal(await p.locator('.hero .now .num').innerText(), '18');
   await tab(p, 'calendar'); await p.click('[data-d="2027-01-03"]'); await shot(p, '09-foglio-giorno');
   await p.click('dialog [role=switch]'); await p.waitForTimeout(200);
   assert.equal(await p.locator('dialog [role=switch]').getAttribute('aria-checked'), 'true');
@@ -68,7 +89,7 @@ const srv = http.createServer((q, r) => {
   await p.fill('dialog [data-day-input]', '30'); await p.locator('dialog [data-day-input]').blur(); await p.waitForTimeout(200);
   await p.click('dialog [data-close]'); await p.waitForTimeout(300);
   assert.match(await p.locator('[data-d="2026-12-31"]').getAttribute('aria-label'), /30 fatte/);
-  await tab(p, 'today'); assert.equal(await p.locator('.hero .num').innerText(), '17'); // 136 / 8
+  await tab(p, 'today'); assert.equal(await p.locator('.hero .now .num').innerText(), '17'); // 136 / 8
 
   // numero libero, completamento, annulla
   await p.click('[data-act=number]'); await p.fill('#n', '3'); await shot(p, '10-numero'); await p.click('[data-ok]'); await has(p, '3 fatte');
