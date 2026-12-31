@@ -1,5 +1,5 @@
 // VERSION e FILES sono scritti da "npm run release": non modificarli a mano.
-const VERSION = '1c7c091328';
+const VERSION = '7e85fb5967';
 const FILES = ["./","./index.html","./manifest.webmanifest","./css/app.css","./js/app.js","./js/config.js","./js/dates.js","./js/db.js","./js/format.js","./js/logic.js","./js/push.js","./js/reminder.js","./js/ui.js","./js/views.js","./icons/icon-180.png","./icons/icon-192.png","./icons/icon-512.png"];
 // Copia "classica" della logica, generata da "npm run release": serve al testo della notifica.
 // Il file resta uno script classico: le versioni già installate non saprebbero caricare un modulo.
