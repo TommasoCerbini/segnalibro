@@ -7,3 +7,5 @@
 - Tutta la logica sta in `js/logic.js` e `js/dates.js`, pura e coperta da test. Date locali come stringhe `YYYY-MM-DD`, mai `toISOString()`.
 - La quota di oggi non cambia mentre si inseriscono pagine; ogni modifica a esame o giorni liberi passa da `replan`.
 - Mai aggiungere al repository backup o dati personali: è pubblico.
+- `sw.js` deve restare uno script classico (niente `import`): le versioni installate lo registrano così e altrimenti non si aggiornerebbero più. `sw-lib.js` è generato da `npm run release`.
+- Se cambia `VAPID_KEY`, va cambiata anche `VAPID_PUBLIC` in `js/config.js`, e le iscrizioni esistenti smettono di funzionare.

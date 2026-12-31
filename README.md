@@ -14,3 +14,7 @@ npm run release   # da eseguire prima di ogni pubblicazione
 ```
 
 Nessuna dipendenza e nessuna compilazione: GitHub Pages pubblica il ramo `main` così com'è.
+
+## Notifica giornaliera
+
+`worker/` è una sveglia su Cloudflare Workers (piano gratuito): all'orario scelto invia un impulso Web Push e il testo lo compone il telefono (`js/reminder.js`). Conosce solo indirizzo push, orario e fuso. Pubblicazione: `cd worker && npm i && npx wrangler deploy`. Segreti su Cloudflare, mai qui: `PAIR_CODE` (codice di attivazione) e `VAPID_KEY`.
