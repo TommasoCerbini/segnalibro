@@ -133,7 +133,8 @@ function replan(exam, settings, today, before = exam) {
   const left = exam.total - doneStart;
   const logged = Math.min(exam.log[today] ?? 0, left);
   const oldQuota = quotaOn(before, today);
-  const keepToday = logged > 0 && ((oldQuota > 0 && logged >= oldQuota) || !days.includes(today));
+  // se oggi non è (più) un giorno di studio non ha quota: le pagine segnate sono in anticipo
+  const keepToday = days.includes(today) && oldQuota > 0 && logged >= oldQuota;
   let plan;
   if (keepToday) {
     plan = makePlan(exam, today, days.filter(d => d > today), left - logged, doneStart);
@@ -285,6 +286,24 @@ function progress(exam) {
   return { done, total: exam.total, ratio: done / exam.total, percent: Math.floor(100 * done / exam.total) };
 }
 
+/**
+ * Com'è la giornata: unica fonte per schermata Oggi, mascotte, notifica e serie.
+ * todo, partial, complete: ci sono pagine previste
+ * extra: niente di previsto, ma pagine fatte lo stesso
+ * exam, stuck, free, review, finished, waiting, none: niente di previsto e niente di fatto
+ */
+function dayKind(exams, today) {
+  const s = daySummary(exams, today), all = exams.filter(e => !isPast(e, today)).map(e => status(e, today));
+  if (s.complete) return 'complete';
+  if (s.quota) return s.done ? 'partial' : 'todo';
+  if (all.includes('exam')) return 'exam';
+  if (all.includes('nodays')) return 'stuck';
+  if (s.done) return 'extra';
+  if (all.includes('free')) return 'free';
+  if (exams.some(e => isReviewDay(e, today))) return 'review';
+  return all.includes('done') ? 'finished' : all.length ? 'waiting' : 'none';
+}
+
 /** Punti per il grafico: pagine cumulate a fine giornata. */
 function series(exam, today) {
   const p = currentPlan(exam);
@@ -394,14 +413,18 @@ const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 function reminderText(state, today) {
   const exams = state.exams.filter(e => !isPast(e, today));
   if (!exams.length) return 'Nessun esame in programma.';
-  const exam = exams.find(e => e.date === today);
-  if (exam) return `Oggi c’è ${exam.name}. In bocca al lupo!`;
   const s = daySummary(exams, today);
-  if (s.complete) return 'Giornata completata. Ottimo lavoro!';
-  if (s.quota && !s.done) return `Oggi ${pages(s.quota)}. Segna quelle che hai fatto.`;
-  if (s.quota) return `Ti ${s.left === 1 ? 'manca' : 'mancano'} ${pages(s.left)} per finire la giornata.`;
-  if (exams.some(e => status(e, today) === 'nodays')) return `Restano ${pages(exams.reduce((n, e) => n + remaining(e), 0))} da sistemare. Apri l’app.`;
-  return 'Oggi niente pagine da fare.';
+  switch (dayKind(exams, today)) {
+    case 'complete': return 'Giornata completata. Ottimo lavoro!';
+    case 'todo': return `Oggi ${pages(s.quota)}. Segna quelle che hai fatto.`;
+    case 'partial': return `Ti ${s.left === 1 ? 'manca' : 'mancano'} ${pages(s.left)} per finire la giornata.`;
+    case 'exam': return `Oggi c’è ${exams.find(e => e.date === today).name}. In bocca al lupo!`;
+    case 'stuck': return `Restano ${pages(exams.filter(e => status(e, today) === 'nodays').reduce((n, e) => n + remaining(e), 0))} da sistemare. Apri l’app.`;
+    case 'extra': return `Oggi hai fatto ${pages(s.done)} in più. Sei già avanti!`;
+    case 'free': return 'Oggi è un tuo giorno libero. Riposati.';
+    case 'review': return 'Oggi si ripassa, niente pagine nuove.';
+    default: return 'Oggi niente pagine da fare.';
+  }
 }
 
 // Archivio locale: un solo documento in IndexedDB.

@@ -185,6 +185,18 @@ test('progresso per esame: attivi solo quelli iniziati', () => {
   assert.ok(!L.isActive(later, '2026-12-31') && L.isActive(later, '2027-01-05') && L.isActive(L.setLog(later, '2026-12-31', 1), '2026-12-31'));
 });
 
+test('nessun giorno libero di partenza', () => assert.deepEqual(L.emptyState().settings, { freeWeekdays: [], freeDates: [], studyDates: [] }));
+
+test('oggi reso libero con pagine già fatte: niente quota, tutto anticipo', () => {
+  const T = '2026-12-31', st = { ...L.emptyState(), exams: [L.setLog(mk(), T, 17)] };
+  const out = L.applySettings(st, L.setDayFree(st.settings, T, true), T), e = out.exams[0];
+  assert.deepEqual([L.quotaOn(e, T), L.gap(e, T), L.dayKind(out.exams, T)], [0, 17, 'extra']);
+  assert.equal(L.quotaOn(e, '2027-01-01'), 17); // 149 / 9
+  assert.equal(G.stats(out, T).streak, 1);
+  const back = L.applySettings(out, L.setDayFree(out.settings, T, false), T);
+  assert.deepEqual([L.quotaOn(back.exams[0], T), L.dayKind(back.exams, T)], [17, 'complete']);
+});
+
 test('gioco: serie, livelli, traguardi', () => {
   const st = (exams, settings = S()) => ({ ...L.emptyState(), exams, settings });
   let e = mk({}, S({ freeWeekdays: [6] })); const set = S({ freeWeekdays: [6] });

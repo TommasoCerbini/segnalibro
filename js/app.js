@@ -3,7 +3,7 @@ import * as L from './logic.js';
 import * as db from './db.js';
 import * as Push from './push.js';
 import * as V from './views.js';
-import { days, esc, fmtDay, fmtFull, fmtYear, pages, previewText } from './format.js';
+import { cap, days, esc, fmtDay, fmtFull, fmtYear, pages, previewText } from './format.js';
 import { rewards, stats } from './game.js';
 import { celebrate, chartScrub, confirmSheet, icon, openSheet, toast } from './ui.js';
 
@@ -316,8 +316,8 @@ const actions = {
   month: b => { month = Number(b.dataset.n) ? V.shiftMonth(month, Number(b.dataset.n)) : today.slice(0, 7); render(); },
   day: b => { const { d } = b.dataset; sheet({ title: fmtFull(d), draw: () => V.daySheet(state, d, today) }); },
   'free-day': b => {
-    const { d } = b.dataset, free = !L.isFree(state.settings, d);
-    changeSettings(L.setDayFree(state.settings, d, free), free ? 'Giorno libero' : 'Giorno di studio');
+    const { d } = b.dataset, free = !L.isFree(state.settings, d), name = d === today ? 'Oggi' : cap(fmtDay(d));
+    changeSettings(L.setDayFree(state.settings, d, free), `${name}: ${free ? 'giorno libero' : 'giorno di studio'}`);
   },
   'day-step': b => {
     const { id, d, n } = b.dataset, e = exam(id);

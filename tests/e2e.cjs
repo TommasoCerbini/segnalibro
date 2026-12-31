@@ -82,8 +82,8 @@ const srv = http.createServer((q, r) => {
   await p.clock.setFixedTime(new Date('2027-01-01T08:00:00+01:00')); await p.reload();
   await has(p, 'Oggi ti'); assert.equal(await p.locator('.hero .now .num').innerText(), '18');
   await tab(p, 'calendar'); await p.click('[data-d="2027-01-03"]'); await shot(p, '09-foglio-giorno');
-  await p.click('dialog [role=switch]'); await p.waitForTimeout(200);
-  assert.equal(await p.locator('dialog [role=switch]').getAttribute('aria-checked'), 'true');
+  await p.click('dialog [data-act=free-day]'); await p.waitForTimeout(200);
+  await has(p, 'Torna a studiare questo giorno', 'dialog');
   await p.click('dialog [data-close]'); await p.waitForTimeout(300);
   assert.match(await p.locator('[data-d="2027-01-03"]').getAttribute('aria-label'), /libero/);
   // correzione di un giorno passato
@@ -92,6 +92,14 @@ const srv = http.createServer((q, r) => {
   await p.click('dialog [data-close]'); await p.waitForTimeout(300);
   assert.match(await p.locator('[data-d="2026-12-31"]').getAttribute('aria-label'), /30 fatte/);
   await tab(p, 'today'); assert.equal(await p.locator('.hero .now .num').innerText(), '17'); // 136 / 8
+
+  // il caso segnalato: oggi libero con pagine già fatte. Tutto deve dire la stessa cosa.
+  await p.click('[data-act=add][data-n="5"]'); await tab(p, 'calendar'); await p.dblclick('[data-d="2027-01-01"]'); await p.waitForTimeout(400);
+  await has(p, 'Rendi libero questo giorno', 'dialog'); // il doppio tocco non ha cambiato nulla
+  await shot(p, '09b-oggi-foglio'); await p.click('dialog [data-act=free-day]'); await p.waitForTimeout(200); await p.click('dialog [data-close]'); await p.waitForTimeout(300);
+  await tab(p, 'today'); await has(p, '5 pagine in più!'); await has(p, 'Sei avanti di 5 pagine'); assert.equal(await p.getByText('niente pagine').count(), 0); assert.equal(await p.locator('.pal.sleep').count(), 0); await p.waitForTimeout(2600); await shot(p, '09c-libero-con-pagine');
+  await tab(p, 'settings'); await shot(p, '09d-date'); await tab(p, 'today');
+  await p.click('.hero [data-act=free-day]'); await has(p, 'Oggi ti mancano'); await p.click('[data-act=entry]'); await p.click('[data-clear]'); await has(p, 'Oggi ti aspettano'); await p.waitForTimeout(300);
 
   // numero libero, completamento, annulla
   await p.click('[data-act=entry]'); await p.fill('#n', '2'); await p.click('dialog .entry [data-n="1"]'); await shot(p, '10-numero'); await p.click('[data-ok]'); await has(p, 'pagine su 17');

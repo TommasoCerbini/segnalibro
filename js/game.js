@@ -31,7 +31,8 @@ const BADGES = [
 function dayState(exams, d, today) {
   if (d > today) return 'next';
   const s = daySummary(exams, d);
-  return !s.quota ? 'rest' : s.complete ? 'done' : d === today ? 'open' : 'miss';
+  // studiare quando non era previsto vale come giornata fatta
+  return !s.quota ? (s.done ? 'done' : 'rest') : s.complete ? 'done' : d === today ? 'open' : 'miss';
 }
 
 export function stats(state, today) {

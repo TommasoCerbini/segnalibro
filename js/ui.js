@@ -45,9 +45,12 @@ export function openSheet({ title, draw, tall = false, typing = false, onClose }
     },
   };
   el.addEventListener('cancel', e => { e.preventDefault(); sheet.close(); });
-  el.addEventListener('click', e => { if (e.target === el || e.target.closest('[data-close]')) sheet.close(); });
+  el.addEventListener('click', e => { if (el.classList.contains('opening')) return; if (e.target === el || e.target.closest('[data-close]')) sheet.close(); });
   sheet.redraw();
   document.body.append(el);
+  // un doppio tocco non deve premere ciò che compare sotto il dito
+  el.classList.add('opening');
+  setTimeout(() => el.classList.remove('opening'), 350);
   el.showModal();
   if (document.activeElement?.matches('dialog input')) document.activeElement.blur();
   return sheet;

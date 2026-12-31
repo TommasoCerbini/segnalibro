@@ -44,14 +44,19 @@ function todayCard(e, st, today) {
       ${done ? `<div class="today"><p>Oggi hai fatto ${pages(done)}</p>${editBtn(e, today)}</div>` : ''}${quick(e, today)}`);
   }
   const next = Object.entries(L.forecast(e, today)).filter(([d, n]) => d > today && n).sort()[0];
+  const resume = next ? `Riprendi ${diffDays(today, next[0]) === 1 ? 'domani' : fmtFull(next[0]).toLowerCase()} con ${pages(next[1])}.` : '';
   const text = {
     exam: 'Oggi è il giorno. In bocca al lupo!',
     done: L.isReviewDay(e, today) ? 'Pagine finite. Oggi si ripassa.' : 'Pagine finite in anticipo.',
-    free: next ? `Oggi libero. Riprendi ${diffDays(today, next[0]) === 1 ? 'domani' : fmtFull(next[0]).toLowerCase()} con ${pages(next[1])}.` : 'Oggi libero.',
+    free: done ? `${gapText(L.gap(e, today))}. ${resume}` : `Oggi è libero. ${resume}`,
     future: `Inizi ${countdown(today, e.start)}${next ? ` con ${pages(next[1])}` : ''}.`,
   }[status];
-  return card(`${head(`<p class="small muted">${text}</p>`)}${done ? `<div class="today"><p>Oggi hai fatto ${pages(done)}</p>${editBtn(e, today)}</div>` : left ? `<div>${mark}</div>` : ''}`);
+  return card(`${head(`<p class="small muted">${text}</p>`)}${done ? `<div class="today"><p><span class="num">${done}</span> ${done === 1 ? 'pagina fatta' : 'pagine fatte'}${status === 'exam' ? '' : ' in più'}</p>${editBtn(e, today)}</div>` : left ? `<div>${mark}</div>` : ''}`);
 }
+
+const WD = ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'];
+/** Perché un giorno è libero: lo decide sempre chi usa l'app, e l'app dice dove. */
+const whyFree = (st, d) => (st.settings.freeDates.includes(d) ? 'L’hai scelto tu nel calendario.' : `Hai scelto ${WD[weekday(d)]} come giorno libero.`);
 
 export function viewToday(st, today, poke = 0) {
   const exams = active(st, today);
@@ -61,20 +66,30 @@ export function viewToday(st, today, poke = 0) {
     cta: ['new', 'Aggiungi esame'],
   };
   const s = L.daySummary(exams, today), g = stats(st, today), on = exams.filter(e => L.isActive(e, today));
-  const stuck = exams.some(e => L.status(e, today) === 'nodays'), exam = exams.some(e => e.date === today);
-  const mood = s.complete || exam ? 'happy' : s.quota ? (s.done ? 'focus' : 'ready') : stuck ? 'worry' : 'sleep';
-  const kind = exam && !s.complete ? 'exam' : mood;
-  const [y, m, d0] = today.split('-').map(Number), say = line(kind, y + m + d0 + poke);
-  const text = s.complete ? `<h2>Giornata completata!</h2><p>Hai fatto ${s.done === 1 ? 'la pagina' : `tutte le ${s.quota} pagine`} di oggi${s.done > s.quota ? `, più ${s.done - s.quota} extra` : ''}.</p>`
-    : s.quota ? `<p>${s.done ? (s.left === 1 ? 'Oggi ti manca' : 'Oggi ti mancano') : s.left === 1 ? 'Oggi ti aspetta' : 'Oggi ti aspettano'}</p><span class="num${s.left > 99 ? ' long' : ''}">${s.left}</span><b>${s.left === 1 ? 'pagina' : 'pagine'}${s.done ? ` su ${s.quota}` : ''}</b>`
-    : `<h2>${exam ? 'Oggi c’è l’esame!' : stuck ? 'Il piano va sistemato' : 'Oggi niente pagine'}</h2>${s.done ? `<p>Ne hai fatte lo stesso ${s.done}. Bravura extra!</p>` : ''}`;
+  const kind = L.dayKind(exams, today), free = L.isFree(st.settings, today) && exams.some(e => L.status(e, today) === 'free');
+  const mood = { complete: 'happy', extra: 'happy', exam: 'happy', partial: 'focus', todo: 'ready', stuck: 'worry', waiting: 'ready' }[kind] ?? 'sleep';
+  const [y, m, d0] = today.split('-').map(Number);
+  const say = line({ exam: 'exam', extra: 'extra', waiting: 'wait' }[kind] ?? mood, y + m + d0 + poke);
+  const big = (title, sub = '') => `<h2>${title}</h2>${sub ? `<p>${sub}</p>` : ''}`;
+  const did = s.done ? `Oggi hai fatto ${pages(s.done)}.` : '';
+  const starts = exams.filter(e => L.status(e, today) === 'future').map(e => e.start).sort()[0];
+  const text = {
+    complete: () => big('Giornata completata!', `Hai fatto ${s.quota === 1 ? 'la pagina' : `tutte le ${s.quota} pagine`} di oggi${s.done > s.quota ? `, più ${s.done - s.quota} extra` : ''}.`),
+    extra: () => big(`${pages(s.done)} in più!`, `${free ? 'Oggi era libero' : 'Oggi non erano previste'}, quindi è tutto anticipo.`),
+    exam: () => big('Oggi c’è l’esame!', did),
+    stuck: () => big('Il piano va sistemato', did),
+    free: () => big('Oggi è libero', whyFree(st, today)),
+    review: () => big('Oggi si ripassa', 'Niente pagine nuove.'),
+    finished: () => big('Pagine finite!', 'Hai chiuso in anticipo.'),
+    waiting: () => big(`Si parte ${countdown(today, starts)}`, 'Per ora niente pagine.'),
+  }[kind] ?? (() => `<p>${s.done ? (s.left === 1 ? 'Oggi ti manca' : 'Oggi ti mancano') : s.left === 1 ? 'Oggi ti aspetta' : 'Oggi ti aspettano'}</p><span class="num${s.left > 99 ? ' long' : ''}">${s.left}</span><b>${s.left === 1 ? 'pagina' : 'pagine'}${s.done ? ` su ${s.quota}` : ''}</b>`);
   const rank = e => ({ study: L.quotaOn(e, today) > (e.log[today] ?? 0) ? 1 : 3, nodays: 2, exam: 0 }[L.status(e, today)] ?? 4);
   const cards = exams.map((e, i) => [rank(e), i, e]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   return {
     html: `<div class="head"><div><p class="muted">${fmtFull(today)}</p><h1>Oggi</h1></div>
       <button class="score" data-act="game" aria-label="I tuoi progressi: ${days(g.streak)} di fila, livello ${g.level}"><span class="${g.streak ? 'hot' : ''}">${icon('flame')}${g.streak}</span><span>Liv. ${g.level}</span></button></div><div class="stack">
-      <section class="hero" aria-label="Riepilogo di oggi"><div class="now"><div class="txt">${text}</div>
-        <p class="say">${say}</p><button class="palbtn" data-act="poke" aria-label="Segno, la mascotte">${mascot(mood, exam && !s.quota ? 1 : s.progress, 'day')}</button></div>
+      <section class="hero" data-kind="${kind}" aria-label="Riepilogo di oggi"><div class="now"><div class="txt">${text()}${free ? `<button class="chip" data-act="free-day" data-d="${today}">Oggi voglio studiare</button>` : ''}</div>
+        <p class="say">${say}</p><button class="palbtn" data-act="poke" aria-label="Segno, la mascotte">${mascot(mood, s.quota ? s.progress : mood === 'happy' ? 1 : 0, 'day')}</button></div>
         ${on.length ? `<div class="all">${on.map(e => { const p = L.progress(e); return `<button class="c${e.color}" data-act="open" data-id="${e.id}" aria-label="${esc(e.name)}: ${p.done} di ${p.total} pagine, ${p.percent}%"><span><b>${esc(e.name)}</b><em>${p.done} di ${p.total}</em><strong>${p.percent}%</strong></span><span class="bar"><i data-k="h${e.id}" style="--p:${p.ratio}"></i></span></button>`; }).join('')}</div>` : ''}</section>
       ${L.backupDue(st, today) ? `<section class="note calm"><b>È ora di un backup</b><span class="small">Bastano due tocchi per non rischiare di perdere i dati.</span><div class="row2"><button class="btn" data-act="export">Fai backup</button><button class="btn" data-act="snooze">Più tardi</button></div></section>` : ''}
       ${cards.map(c => todayCard(c[2], st, today)).join('')}</div>`,
@@ -100,7 +115,7 @@ export function viewCalendar(st, today, month) {
     planned += p; done += k;
     const free = L.isFree(st.settings, d), past = d < today;
     const cls = ['cell', d === today && 'now', ex ? `ex c${ex.color}` : rev ? `rev c${rev.color}` : free && 'free',
-      p > 0 && d <= today && k >= p && 'ok', past && p > 0 && k < p && 'miss'].filter(Boolean).join(' ');
+      d <= today && k > 0 && k >= p && 'ok', past && p > 0 && k < p && 'miss'].filter(Boolean).join(' ');
     const tag = ex ? 'Esame' : rev && !p && !k ? 'Ripasso' : free && !p && !k ? 'Libero' : '';
     const val = d <= today && (p || k) ? `<span class="v">${k}</span>${p ? `<span>di ${p}</span>` : ''}` : p ? `<span class="v">${p}</span>` : '';
     const label = [fmtFull(d), ex && `esame ${ex.name}`, rev && 'ripasso', free && 'libero', d <= today && k && `${k} fatte`, p && `${p} previste`].filter(Boolean).join(', ');
@@ -121,17 +136,20 @@ export const examsOn = (st, d, today) => st.exams.filter(e => d <= e.date &&
 
 export function daySheet(st, d, today) {
   const free = L.isFree(st.settings, d), list = examsOn(st, d, today);
-  const toggle = d >= today ? `<div class="line"><div><b id="lf">Giorno libero</b><p class="small muted">${free ? 'Non si studia, per nessun esame' : 'Il piano si ricalcola da solo'}</p></div><button class="sw" role="switch" aria-checked="${free}" aria-labelledby="lf" data-act="free-day" data-d="${d}"></button></div>` : '';
+  const weekly = st.settings.freeWeekdays.includes(weekday(d));
+  // in fondo e con un verbo: rendere libero un giorno deve essere una scelta, non un tocco per sbaglio
+  const toggle = d >= today ? `${free ? `<p class="muted small">Giorno libero. ${whyFree(st, d)}</p>` : ''}<button class="btn" data-act="free-day" data-d="${d}">${free ? 'Torna a studiare questo giorno' : `${icon('moon')}Rendi libero questo giorno`}</button>
+    ${free ? '' : `<p class="muted small">Vale per tutti gli esami: le pagine si spostano sugli altri giorni${weekly ? '' : ', solo per questa data'}.</p>`}` : '';
   const rows = list.map(e => {
     const p = L.plannedOn(e, d, today);
     if (e.date === d) return `<div class="line c${e.color}"><div><b>${esc(e.name)}</b><p class="small muted">Giorno dell’esame</p></div></div>`;
-    const info = p ? `${p} previste` : L.isReviewDay(e, d) ? 'Ripasso' : 'Nessuna pagina prevista';
+    const info = p ? `${p} previste` : L.isReviewDay(e, d) ? 'Ripasso' : free ? 'Giorno libero' : 'Nessuna pagina prevista';
     return `<div class="line"><div><b>${esc(e.name)}</b><p class="small muted">${info}</p>${L.hasLog(e, d) ? `<button class="link small" data-act="clear" data-id="${e.id}" data-d="${d}">Cancella</button>` : ''}</div>${d <= today ? `<div class="step">
       <button data-act="day-step" data-id="${e.id}" data-d="${d}" data-n="-1" aria-label="Una pagina in meno">${icon('minus')}</button>
       <input inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="–" value="${e.log[d] ?? ''}" data-day-input data-id="${e.id}" data-d="${d}" aria-label="Pagine fatte, ${esc(e.name)}">
       <button data-act="day-step" data-id="${e.id}" data-d="${d}" data-n="1" aria-label="Una pagina in più">${icon('plus')}</button></div>` : ''}</div>`;
   }).join('');
-  return `<div class="sb">${toggle}${rows ? `${d <= today && list.some(e => e.date !== d) ? '<p class="muted small">Pagine fatte</p>' : ''}${rows}` : `<p class="muted">${st.exams.length ? 'Nessuno studio previsto.' : 'Nessun esame inserito.'}</p>`}</div>`;
+  return `<div class="sb">${rows ? `${d <= today && list.some(e => e.date !== d) ? '<p class="muted small">Pagine fatte</p>' : ''}${rows}` : `<p class="muted">${st.exams.length ? 'Nessuno studio previsto.' : 'Nessun esame inserito.'}</p>`}${toggle}</div>`;
 }
 
 /* ---------- esami ---------- */
@@ -185,14 +203,13 @@ export function game(st, today) {
 
 /* ---------- impostazioni ---------- */
 
-const WD = ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'];
 export function viewSettings(st, today, env) {
   const f = st.settings.freeWeekdays, single = st.settings.freeDates.filter(d => d >= today);
   return {
     html: `<div class="head"><h1>Impostazioni</h1></div><div class="stack">
-    <section class="card stack"><div><h2>Giorni liberi</h2><p class="muted small">${f.length === 7 ? 'Tutti: così non resta tempo per studiare' : f.length ? `Ogni ${f.map(i => WD[i]).join(', ')}` : 'Nessuno: si studia tutta la settimana'}</p></div>
+    <section class="card stack"><div><h2>Giorni liberi</h2><p class="muted small">${f.length === 7 ? 'Tutti: così non resta tempo per studiare' : f.length ? `Ogni ${f.map(i => WD[i]).join(', ')}` : 'Nessun giorno fisso della settimana'}</p></div>
       <div class="week">${WD.map((w, i) => `<button data-act="weekday" data-n="${i}" aria-pressed="${f.includes(i)}" aria-label="${w}">${w[0].toUpperCase()}</button>`).join('')}</div>
-      <p class="muted small">${single.length ? `Più ${single.length === 1 ? il(fmtDay(single[0])) : `i giorni ${single.slice(0, 6).map(fmtDay).join(', ')}`}${single.length > 6 ? '…' : ''}.` : 'Per una singola data, toccala nel calendario.'}</p></section>
+      ${single.length ? `<div><p class="muted small">Date singole, tocca per toglierle:</p><div class="dates">${single.map(d => `<button class="chip" data-act="free-day" data-d="${d}" aria-label="Togli ${fmtDay(d)} dai giorni liberi">${fmtDay(d)}${icon('x')}</button>`).join('')}</div></div>` : '<p class="muted small">Per una singola data, toccala nel calendario.</p>'}</section>
     <section class="card group"><button class="nav" data-act="reminder">${icon('bell')}<span>Notifica giornaliera<small>${env.push ? `Ogni giorno alle ${esc(env.push.time)}` : 'Non attiva'}</small></span>${icon('right')}</button></section>
     <section class="card group">
       <button class="nav" data-act="export">${icon('share')}<span>Fai un backup<small>${st.meta.lastBackup ? `Ultimo: ${fmtYear(st.meta.lastBackup)}` : 'Mai fatto'}</small></span></button>

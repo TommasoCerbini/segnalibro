@@ -100,7 +100,8 @@ export function replan(exam, settings, today, before = exam) {
   const left = exam.total - doneStart;
   const logged = Math.min(exam.log[today] ?? 0, left);
   const oldQuota = quotaOn(before, today);
-  const keepToday = logged > 0 && ((oldQuota > 0 && logged >= oldQuota) || !days.includes(today));
+  // se oggi non è (più) un giorno di studio non ha quota: le pagine segnate sono in anticipo
+  const keepToday = days.includes(today) && oldQuota > 0 && logged >= oldQuota;
   let plan;
   if (keepToday) {
     plan = makePlan(exam, today, days.filter(d => d > today), left - logged, doneStart);
@@ -250,6 +251,24 @@ export const isActive = (exam, today) => !isPast(exam, today) && (exam.start <= 
 export function progress(exam) {
   const done = totalDone(exam);
   return { done, total: exam.total, ratio: done / exam.total, percent: Math.floor(100 * done / exam.total) };
+}
+
+/**
+ * Com'è la giornata: unica fonte per schermata Oggi, mascotte, notifica e serie.
+ * todo, partial, complete: ci sono pagine previste
+ * extra: niente di previsto, ma pagine fatte lo stesso
+ * exam, stuck, free, review, finished, waiting, none: niente di previsto e niente di fatto
+ */
+export function dayKind(exams, today) {
+  const s = daySummary(exams, today), all = exams.filter(e => !isPast(e, today)).map(e => status(e, today));
+  if (s.complete) return 'complete';
+  if (s.quota) return s.done ? 'partial' : 'todo';
+  if (all.includes('exam')) return 'exam';
+  if (all.includes('nodays')) return 'stuck';
+  if (s.done) return 'extra';
+  if (all.includes('free')) return 'free';
+  if (exams.some(e => isReviewDay(e, today))) return 'review';
+  return all.includes('done') ? 'finished' : all.length ? 'waiting' : 'none';
 }
 
 /** Punti per il grafico: pagine cumulate a fine giornata. */
