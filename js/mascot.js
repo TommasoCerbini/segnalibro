@@ -40,6 +40,7 @@ const LINES = {
   sleep: ['Oggi si riposa. Ronf…', 'Anche i segnalibri dormono.', 'Ricarica le energie.'],
   worry: ['Qui serve un piano: guarda sotto.', 'Niente panico, sistemiamo le date.'],
   extra: ['Pagine a sorpresa? Mi piaci.', 'Queste non te le aspettavi nemmeno tu.', 'Vantaggio messo da parte!'],
+  review: ['Quello che ripassi, resta.', 'Torniamo alle prime pagine?', 'Rileggere oggi è ricordare all’esame.'],
   wait: ['Io sono pronto quando vuoi.', 'Per ora mi stiracchio un po’.'],
   exam: ['Respira. Sai più di quanto credi.', 'In bocca al lupo! Io tifo per te.'],
 };

@@ -1,7 +1,7 @@
 // Gioco: serie, punti, livelli e traguardi. Tutto si ricava dalle pagine segnate,
 // quindi correggere un giorno aggiorna anche il gioco e non c'è nulla di nuovo da salvare.
 import { addDays, minISO, weekday } from './dates.js';
-import { daySummary, isFree, remaining } from './logic.js';
+import { daySummary, isFree, isReviewed, remaining } from './logic.js';
 
 export const XP_PAGE = 10, XP_DAY = 50;
 const TITLES = [[20, 'Luminare'], [15, 'Dottore'], [11, 'Secchione'], [8, 'Stacanovista'], [5, 'Studioso'], [3, 'Lettore'], [1, 'Matricola']];
@@ -24,15 +24,18 @@ const BADGES = [
   ['p500', 'Divoratore', '500 pagine studiate', 'book', 500, s => s.pages],
   ['big', 'Maratona', '40 pagine in un giorno', 'bolt', 40, s => s.top],
   ['extra', 'Fuori orario', 'Studia in un giorno libero', 'moon', 1, s => s.extra],
+  ['review', 'Memoria di ferro', 'Completa 5 ripassi', 'refresh', 5, s => s.reviews],
   ['finish', 'Ultima pagina', 'Finisci le pagine di un esame', 'trophy', 1, s => s.finished],
+  ['passed', 'Promosso', 'Supera un esame', 'check', 1, s => s.passed],
+  ['lode', 'Con lode', 'Prendi 30 e lode', 'star', 1, s => s.lode],
 ];
 
 /** 'done' completato, 'miss' mancato, 'open' oggi in corso, 'rest' niente da fare, 'next' futuro */
 function dayState(exams, d, today) {
   if (d > today) return 'next';
   const s = daySummary(exams, d);
-  // studiare quando non era previsto vale come giornata fatta
-  return !s.quota ? (s.done ? 'done' : 'rest') : s.complete ? 'done' : d === today ? 'open' : 'miss';
+  // studiare quando non era previsto, o ripassare, vale come giornata fatta
+  return !s.quota ? (s.done || exams.some(e => isReviewed(e, d)) ? 'done' : 'rest') : s.complete ? 'done' : d === today ? 'open' : 'miss';
 }
 
 export function stats(state, today) {
@@ -51,6 +54,8 @@ export function stats(state, today) {
   const raw = {
     pages, best, streak: run, daysDone, top: Math.max(0, ...Object.values(perDay)),
     extra: Object.entries(perDay).filter(([d, n]) => n > 0 && isFree(state.settings, d)).length,
+    reviews: new Set(exams.flatMap(e => e.reviewed)).size, lode: exams.filter(e => e.grade === '30L').length,
+    passed: exams.filter(e => e.grade && e.grade !== 'no').length,
     finished: exams.filter(e => remaining(e) === 0 && Object.values(e.log).some(n => n > 0)).length,
   };
   return {

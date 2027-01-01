@@ -3,7 +3,7 @@ import * as L from './logic.js';
 import * as db from './db.js';
 import * as Push from './push.js';
 import * as V from './views.js';
-import { cap, days, esc, fmtDay, fmtFull, fmtYear, pages, previewText } from './format.js';
+import { cap, days, esc, fmtDay, fmtFull, fmtYear, gradeText, pages, previewText } from './format.js';
 import { rewards, stats } from './game.js';
 import { celebrate, chartScrub, confirmSheet, icon, openSheet, toast } from './ui.js';
 
@@ -120,6 +120,20 @@ function openEntry(id, d) {
   input.onkeydown = ev => { if (ev.key === 'Enter') save(); };
 }
 
+function openGrade(id) {
+  const s = openSheet({ title: 'Che voto hai preso?', draw: () => V.gradeSheet(exam(id)) });
+  s.el.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-grade]'); if (!b || s.el.classList.contains('closing')) return;
+    const before = state, e = exam(id), g = b.dataset.grade || null, g0 = stats(state, today);
+    s.close();
+    if (g === e.grade) return;
+    commit(replaceExam({ ...e, grade: g, gradeAsk: null }));
+    const won = rewards(g0, stats(state, today)).join(' · ');
+    if (g && g !== 'no') celebrate(g === 'ok' ? 'Idoneo!' : `${gradeText(g)}!`, won || e.name);
+    toast(!g ? 'Voto tolto' : g === 'no' ? 'Segnato. Al prossimo appello!' : 'Voto salvato', { action: 'Annulla', onAction: () => commit(before) });
+  });
+}
+
 const nextColor = () => {
   const used = V.active(state, today).map(e => e.color);
   for (let i = 0; i < L.COLORS; i++) if (!used.includes(i)) return i;
@@ -127,10 +141,11 @@ const nextColor = () => {
 };
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
 
-function openForm(id) {
+/** from: esame da ripetere, per partire con nome e pagine già scritti. */
+function openForm(id, from) {
   const old = id && exam(id);
   const f = old ? { name: old.name, date: old.date, total: String(old.total), initial: String(old.initial), delta: old.delta, start: old.start, color: old.color }
-    : { name: '', date: '', total: '', initial: '', delta: L.DEFAULT_DELTA, start: today, color: nextColor() };
+    : { name: from?.name ?? '', date: '', total: from ? String(from.total) : '', initial: '', delta: L.DEFAULT_DELTA, start: today, color: from?.color ?? nextColor() };
   let settings = state.settings;
   const num = v => (v === '' ? 0 : Number(v));
   const input = () => ({ date: f.date, total: num(f.total), initial: num(f.initial), delta: f.delta, start: f.start });
@@ -154,7 +169,7 @@ function openForm(id) {
       ${field('date', 'Data dell’esame', `type="date" min="${today}"`, f.date ? '' : 'nodate')}
       ${field('total', 'Pagine totali', `${numeric} placeholder="Quante sono?"`)}
       <details ${old ? 'open' : ''}><summary><span data-sum></span>${icon('right')}</summary><div class="stack">
-        <div class="line"><div><b>Giorni di ripasso</b><p class="small muted">Prima dell’esame</p></div><div class="step"><button data-delta="-1" aria-label="Un giorno in meno">${icon('minus')}</button><output data-delta-out>${f.delta}</output><button data-delta="1" aria-label="Un giorno in più">${icon('plus')}</button></div></div>
+        <div class="line"><div><b>Ripasso finale</b><p class="small muted">Giorni prima dell’esame</p></div><div class="step"><button data-delta="-1" aria-label="Un giorno in meno">${icon('minus')}</button><output data-delta-out>${f.delta}</output><button data-delta="1" aria-label="Un giorno in più">${icon('plus')}</button></div></div>
         ${field('initial', 'Pagine già fatte', `${numeric} placeholder="0"`)}
         ${field('start', 'Inizio dello studio', 'type="date"')}
         <div class="field"><span>Colore</span><div class="swatches">${Array.from({ length: L.COLORS }, (_, i) => `<button class="c${i}" data-color="${i}" aria-pressed="${i === f.color}" aria-label="Colore ${i + 1}">${icon('check')}</button>`).join('')}</div></div>
@@ -162,7 +177,7 @@ function openForm(id) {
       <div class="sf"><div class="prev" aria-live="polite"></div><button class="btn main" data-save>${old ? 'Salva' : 'Aggiungi'}</button></div>`,
   });
   const refresh = () => {
-    $('[data-sum]', s.el).textContent = `Ripasso ${days(f.delta)}, inizio ${f.start === today ? 'oggi' : isISO(f.start) ? fmtDay(f.start) : '…'}`;
+    $('[data-sum]', s.el).textContent = `Ripasso finale ${days(f.delta)}, inizio ${f.start === today ? 'oggi' : isISO(f.start) ? fmtDay(f.start) : '…'}`;
     $('[data-delta-out]', s.el).textContent = f.delta;
     $('[data-f=date]', s.el).classList.toggle('nodate', !f.date);
     const box = $('.prev', s.el), err = check();
@@ -173,7 +188,7 @@ function openForm(id) {
     const e = input(); if (old) e.initial = L.doneThrough({ ...old, ...e }, addDays(today, -1));
     const p = L.preview(e, settings, today);
     const fix = p.kind === 'nodays' ? `<div class="note" style="text-align:left;margin-top:8px">${p.delta !== null || p.freeDays.length ? V.fixes(p, '') : '<small>L’esame è troppo vicino: potrai comunque segnare le pagine.</small>'}</div>` : '';
-    box.innerHTML = `${previewText(p)}${p.kind === 'ok' ? `<small>${days(p.days)} di studio${f.delta ? `, poi ${days(f.delta)} di ripasso` : ''}</small>` : fix}`;
+    box.innerHTML = `${previewText(p)}${p.kind === 'ok' ? `<small>${days(p.days)} di studio${p.reviews ? `, ${p.reviews} di ripasso` : ''}${f.delta ? `, poi ${days(f.delta)} di ripasso finale` : ''}</small>` : fix}`;
   };
   const errors = err => {
     for (const el of s.el.querySelectorAll('[data-f]')) {
@@ -196,7 +211,7 @@ function openForm(id) {
       f.color = Number(b.dataset.color);
       s.el.querySelectorAll('[data-color]').forEach(x => x.setAttribute('aria-pressed', x === b));
     } else if (b.dataset.act === 'fix-delta') { ev.stopPropagation(); f.delta = Number(b.dataset.n); }
-    else if (b.dataset.act === 'fix-free') { ev.stopPropagation(); settings = L.suggestFix(input(), settings, today).freeDays.reduce((x, d) => L.setDayFree(x, d, false), settings); }
+    else if (b.dataset.act === 'fix-free') { ev.stopPropagation(); settings = L.suggestFix(input(), settings, today).freeDays.reduce((x, d) => L.setDayType(x, d, 'study'), settings); }
     else if ('save' in b.dataset) return save();
     else return;
     refresh();
@@ -308,31 +323,44 @@ const actions = {
   edit: b => openForm(b.dataset.id),
   async delete(b) {
     const e = exam(b.dataset.id);
-    if (!await confirmSheet({ title: `Eliminare ${e.name}?`, text: 'Si cancellano anche tutte le pagine segnate per questo esame.', yes: 'Elimina', danger: true })) return;
+    if (!await confirmSheet({ title: `Eliminare ${e.name}?`, text: 'Si cancellano anche pagine, ripassi e voto di questo esame.', yes: 'Elimina', danger: true })) return;
     const before = state;
     commit({ ...state, exams: state.exams.filter(x => x.id !== e.id) });
     setTimeout(() => toast('Esame eliminato', { action: 'Annulla', onAction: () => commit(before) }), 220);
   },
   month: b => { month = Number(b.dataset.n) ? V.shiftMonth(month, Number(b.dataset.n)) : today.slice(0, 7); render(); },
   day: b => { const { d } = b.dataset; sheet({ title: fmtFull(d), draw: () => V.daySheet(state, d, today) }); },
-  'free-day': b => {
-    const { d } = b.dataset, free = !L.isFree(state.settings, d), name = d === today ? 'Oggi' : cap(fmtDay(d));
-    changeSettings(L.setDayFree(state.settings, d, free), `${name}: ${free ? 'giorno libero' : 'giorno di studio'}`);
+  'day-type': b => {
+    const { d, t } = b.dataset;
+    if (t === L.dayType(state.settings, d)) return;
+    changeSettings(L.setDayType(state.settings, d, t), `${d === today ? 'Oggi' : cap(fmtDay(d))}: ${{ free: 'giorno libero', review: 'giorno di ripasso', study: 'giorno di studio' }[t]}`);
+    sheets.at(-1)?.el.querySelector(`[data-act=day-type][data-t=${t}]`)?.focus({ preventScroll: true });
   },
+  review: b => {
+    const { id, d } = b.dataset, before = state, e = exam(id), on = !L.isReviewed(e, d), g0 = stats(state, today);
+    commit(replaceExam(L.setReviewed(e, d, on)));
+    const g1 = stats(state, today), won = on ? rewards(g0, g1) : [];
+    if (on && d === today && L.dayKind(V.active(state, today), today, state.settings) === 'reviewed') celebrate('Ripasso fatto!', won.join(' · ') || (g1.streak > 1 ? `${g1.streak} giorni di fila` : ''));
+    else if (won.length) celebrate(won[0], won.slice(1).join(' · '));
+    toast(on ? 'Ripasso segnato' : 'Ripasso tolto', { action: 'Annulla', onAction: () => commit(before) });
+  },
+  grade: b => openGrade(b.dataset.id),
+  'grade-later': b => { const before = state; commit(replaceExam({ ...exam(b.dataset.id), gradeAsk: addDays(today, 3) })); toast('Te lo richiedo fra 3 giorni', { action: 'Annulla', onAction: () => commit(before) }); },
+  retry: b => openForm(null, exam(b.dataset.id)),
   'day-step': b => {
     const { id, d, n } = b.dataset, e = exam(id);
     logPages(id, d, Math.max(0, (e.log[d] ?? 0) + Number(n)), { quiet: true });
     $(`[data-act=day-step][data-id="${id}"][data-n="${n}"]`, sheets.at(-1)?.el)?.focus({ preventScroll: true });
   },
-  weekday: b => changeSettings(L.toggleFreeWeekday(state.settings, Number(b.dataset.n)), 'Piano aggiornato'),
+  weekday: b => changeSettings(L.toggleWeekday(state.settings, Number(b.dataset.n), b.dataset.t), 'Piano aggiornato'),
   'fix-delta': b => {
     const before = state, n = Number(b.dataset.n);
     commit(replaceExam(L.editExam(exam(b.dataset.id), { delta: n }, state.settings, today)));
-    toast(`Ripasso: ${days(n)}`, { action: 'Annulla', onAction: () => commit(before) });
+    toast(`Ripasso finale: ${days(n)}`, { action: 'Annulla', onAction: () => commit(before) });
   },
   'fix-free': b => {
     const { freeDays } = L.suggestFix(exam(b.dataset.id), state.settings, today);
-    changeSettings(freeDays.reduce((s, d) => L.setDayFree(s, d, false), state.settings), 'Piano aggiornato');
+    changeSettings(freeDays.reduce((s, d) => L.setDayType(s, d, 'study'), state.settings), 'Piano aggiornato');
   },
   export: exportBackup, import: importBackup,
   snooze: () => commit({ ...state, meta: { ...state.meta, backupSnooze: addDays(today, 2) } }),

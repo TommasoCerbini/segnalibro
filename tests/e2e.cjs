@@ -82,8 +82,8 @@ const srv = http.createServer((q, r) => {
   await p.clock.setFixedTime(new Date('2027-01-01T08:00:00+01:00')); await p.reload();
   await has(p, 'Oggi ti'); assert.equal(await p.locator('.hero .now .num').innerText(), '18');
   await tab(p, 'calendar'); await p.click('[data-d="2027-01-03"]'); await shot(p, '09-foglio-giorno');
-  await p.click('dialog [data-act=free-day]'); await p.waitForTimeout(200);
-  await has(p, 'Torna a studiare questo giorno', 'dialog');
+  await p.click('dialog [data-t=free]'); await p.waitForTimeout(200);
+  assert.equal(await p.locator('dialog [data-t=free]').getAttribute('aria-pressed'), 'true');
   await p.click('dialog [data-close]'); await p.waitForTimeout(300);
   assert.match(await p.locator('[data-d="2027-01-03"]').getAttribute('aria-label'), /libero/);
   // correzione di un giorno passato
@@ -95,11 +95,18 @@ const srv = http.createServer((q, r) => {
 
   // il caso segnalato: oggi libero con pagine già fatte. Tutto deve dire la stessa cosa.
   await p.click('[data-act=add][data-n="5"]'); await tab(p, 'calendar'); await p.dblclick('[data-d="2027-01-01"]'); await p.waitForTimeout(400);
-  await has(p, 'Rendi libero questo giorno', 'dialog'); // il doppio tocco non ha cambiato nulla
-  await shot(p, '09b-oggi-foglio'); await p.click('dialog [data-act=free-day]'); await p.waitForTimeout(200); await p.click('dialog [data-close]'); await p.waitForTimeout(300);
+  assert.equal(await p.locator('dialog [data-t=study]').getAttribute('aria-pressed'), 'true'); // il doppio tocco non ha cambiato nulla
+  await shot(p, '09b-oggi-foglio'); await p.click('dialog [data-t=free]'); await p.waitForTimeout(200); await p.click('dialog [data-close]'); await p.waitForTimeout(300);
   await tab(p, 'today'); await has(p, '5 pagine in più!'); await has(p, 'Sei avanti di 5 pagine'); assert.equal(await p.getByText('niente pagine').count(), 0); assert.equal(await p.locator('.pal.sleep').count(), 0); await p.waitForTimeout(2600); await shot(p, '09c-libero-con-pagine');
   await tab(p, 'settings'); await shot(p, '09d-date'); await tab(p, 'today');
-  await p.click('.hero [data-act=free-day]'); await has(p, 'Oggi ti mancano'); await p.click('[data-act=entry]'); await p.click('[data-clear]'); await has(p, 'Oggi ti aspettano'); await p.waitForTimeout(300);
+  await p.click('.hero [data-act=day-type]'); await has(p, 'Oggi ti mancano'); await p.click('[data-act=entry]'); await p.click('[data-clear]'); await has(p, 'Oggi ti aspettano'); await p.waitForTimeout(300);
+
+  // oggi di ripasso: le pagine si spostano, poi si torna indietro
+  await p.click('[data-t=review]'); await has(p, 'Oggi si ripassa'); await has(p, 'Ripassa le 30 pagine fatte finora'); await p.waitForTimeout(300); await shot(p, '09e-ripasso');
+  await p.click('.card [data-act=review]'); await has(p, 'Ripasso fatto!'); await p.waitForTimeout(2800); await shot(p, '09f-ripassato');
+  await tab(p, 'calendar'); assert.match(await p.locator('[data-d="2027-01-01"]').getAttribute('aria-label'), /ripasso fatto/); await shot(p, '09g-cal');
+  await p.click('[data-d="2027-01-01"]'); await p.waitForTimeout(400); await shot(p, '09h-foglio'); await p.click('dialog [data-act=review]'); await p.click('dialog [data-t=study]'); await p.click('dialog [data-close]'); await p.waitForTimeout(300);
+  await tab(p, 'today'); await has(p, 'Oggi ti aspettano');
 
   // numero libero, completamento, annulla
   await p.click('[data-act=entry]'); await p.fill('#n', '2'); await p.click('dialog .entry [data-n="1"]'); await shot(p, '10-numero'); await p.click('[data-ok]'); await has(p, 'pagine su 17');
@@ -127,7 +134,7 @@ const srv = http.createServer((q, r) => {
   await p.locator('dialog [data-close]').click(); await p.waitForTimeout(300);
 
   // impostazioni, guida, backup
-  await tab(p, 'settings'); await p.click('[data-act=weekday][data-n="6"]'); await shot(p, '17-impostazioni');
+  await tab(p, 'settings'); await p.click('[data-act=weekday][data-t=free][data-n="6"]'); await shot(p, '17-impostazioni');
   await p.click('[data-act=reminder]'); await p.waitForTimeout(300); await p.click('[data-act=guide]'); await shot(p, '18-guida'); await p.locator('dialog [data-close]').last().click(); await p.waitForTimeout(300); await p.click('dialog [data-close]'); await p.waitForTimeout(300);
   await p.evaluate(() => { navigator.canShare = () => false; });
   const [dl] = await Promise.all([p.waitForEvent('download'), p.click('[data-act=export]')]);
@@ -138,7 +145,17 @@ const srv = http.createServer((q, r) => {
   // tre percorsi indipendenti, in parallelo
   const dark = async () => {
   const q = await ctx('dark'); await tab(q, 'settings'); await imp(q, fs.readFileSync(file)); await has(q, 'Backup ripristinato');
-  await q.clock.setFixedTime(new Date('2027-01-16T08:00:00+01:00')); await q.reload(); await tab(q, 'exams'); await has(q, 'Archivio (2)');
+  await q.clock.setFixedTime(new Date('2027-01-16T08:00:00+01:00')); await q.reload(); 
+  // dopo l'esame: voto, storico, dettaglio
+  await has(q, 'Com’è andato Storia Moderna?'); await shot(q, '24-chiede-voto');
+  await q.locator('[data-act=grade-later]').first().click(); await has(q, 'Te lo richiedo'); await q.locator('.toast button').click(); await q.waitForTimeout(200);
+  const ask = t => q.locator(`.exam:has-text("${t}") [data-act=grade]`).click();
+  await ask('Storia'); await shot(q, '25-voto'); await q.click('[data-grade="28"]'); await has(q, '28!'); await q.waitForTimeout(600); await shot(q, '26-festa-voto');
+  await ask('Analisi'); await q.waitForTimeout(400); await q.click('[data-grade="no"]'); await q.waitForTimeout(3000); await has(q, 'Nessun esame in arrivo');
+  await tab(q, 'exams'); await has(q, 'Storico'); await has(q, 'Media aritmetica'); await shot(q, '27-storico');
+  await q.click('[data-act=open]:has-text("Storia")'); await has(q, 'Come hai studiato'); await shot(q, '28-dettaglio-storico'); await q.click('dialog [data-close]'); await q.waitForTimeout(300);
+  await q.click('[data-act=open]:has-text("Analisi")'); await q.click('[data-act=retry]'); assert.equal(await q.locator('[name=total]').inputValue(), '60'); await q.waitForTimeout(300);
+  await q.locator('dialog [data-close]').last().click(); await q.waitForTimeout(300); await q.click('dialog [data-close]'); await q.waitForTimeout(300);
   await q.clock.setFixedTime(new Date('2027-01-15T08:00:00+01:00')); await q.reload(); await tab(q, 'settings');
   await q.clock.setFixedTime(new Date('2027-01-02T08:00:00+01:00')); await q.reload();
   await has(q, 'Oggi ti'); await shot(q, '20-scuro-oggi'); await tab(q, 'calendar'); await shot(q, '21-scuro-cal');

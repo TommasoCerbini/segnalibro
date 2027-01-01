@@ -18,6 +18,7 @@ export function gapText(g) {
   if (!g) return 'Sei in pari';
   return `Sei ${g > 0 ? 'avanti' : 'indietro'} di ${pages(Math.abs(g))}`;
 }
+export const gradeText = g => ({ '30L': '30 e lode', ok: 'Idoneo', no: 'Non superato' }[g] ?? g);
 /** "al 9 gennaio", "all’8 gennaio" */
 export const fino = d => { const n = fromISO(d).getDate(); return `${n === 8 || n === 11 ? 'all’' : 'al '}${fmtDay(d)}`; };
 export function countdown(today, date) {

@@ -69,7 +69,7 @@ test('pagine in un giorno libero: quota 0 e scarto positivo', () => {
   const s = S({ freeWeekdays: [6] });
   let e = mk({}, s);
   for (const d of ['2026-12-31', '2027-01-01', '2027-01-02']) e = L.setLog(e, d, L.quotaOn(e, d));
-  assert.equal(L.status(e, '2027-01-03'), 'free');
+  assert.equal(L.status(e, '2027-01-03', s), 'free');
   e = L.setLog(e, '2027-01-03', 5);
   assert.equal(L.quotaOn(e, '2027-01-03'), 0);
   assert.equal(L.gap(e, '2027-01-03'), 5);
@@ -102,7 +102,7 @@ test('nome e colore non toccano il piano', () => {
 
 test('giorni liberi: ricalcolo solo degli esami coinvolti', () => {
   const st = { ...L.emptyState(), exams: [mk(), mk({ id: 'b', date: '2027-01-08' }), mk({ id: 'c', date: '2026-12-31', start: '2026-12-01' })] };
-  const out = L.applySettings(st, L.setDayFree(st.settings, '2027-01-07', true), '2027-01-01');
+  const out = L.applySettings(st, L.setDayType(st.settings, '2027-01-07', 'free'), '2027-01-01');
   assert.notEqual(out.exams[0], st.exams[0]);
   assert.equal(out.exams[1], st.exams[1]);
   assert.equal(out.exams[2], st.exams[2]);
@@ -111,13 +111,13 @@ test('giorni liberi: ricalcolo solo degli esami coinvolti', () => {
 });
 
 test('giorno singolo contro la regola settimanale', () => {
-  let s = L.toggleFreeWeekday(S(), 6);
+  let s = L.toggleWeekday(S(), 6, 'free');
   assert.ok(L.isFree(s, '2027-01-03'));
-  s = L.setDayFree(s, '2027-01-03', false);
+  s = L.setDayType(s, '2027-01-03', 'study');
   assert.ok(!L.isFree(s, '2027-01-03')); assert.ok(L.isFree(s, '2027-01-10'));
-  s = L.setDayFree(s, '2027-01-03', true);
+  s = L.setDayType(s, '2027-01-03', 'free');
   assert.deepEqual(s, S({ freeWeekdays: [6] }));
-  s = L.setDayFree(s, '2027-01-05', true);
+  s = L.setDayType(s, '2027-01-05', 'free');
   assert.ok(L.isFree(s, '2027-01-05'));
 });
 
@@ -185,16 +185,16 @@ test('progresso per esame: attivi solo quelli iniziati', () => {
   assert.ok(!L.isActive(later, '2026-12-31') && L.isActive(later, '2027-01-05') && L.isActive(L.setLog(later, '2026-12-31', 1), '2026-12-31'));
 });
 
-test('nessun giorno libero di partenza', () => assert.deepEqual(L.emptyState().settings, { freeWeekdays: [], freeDates: [], studyDates: [] }));
+test('nessun giorno libero di partenza', () => assert.deepEqual(L.emptyState().settings, { freeWeekdays: [], freeDates: [], reviewWeekdays: [], reviewDates: [], studyDates: [] }));
 
 test('oggi reso libero con pagine già fatte: niente quota, tutto anticipo', () => {
   const T = '2026-12-31', st = { ...L.emptyState(), exams: [L.setLog(mk(), T, 17)] };
-  const out = L.applySettings(st, L.setDayFree(st.settings, T, true), T), e = out.exams[0];
-  assert.deepEqual([L.quotaOn(e, T), L.gap(e, T), L.dayKind(out.exams, T)], [0, 17, 'extra']);
+  const out = L.applySettings(st, L.setDayType(st.settings, T, 'free'), T), e = out.exams[0];
+  assert.deepEqual([L.quotaOn(e, T), L.gap(e, T), L.dayKind(out.exams, T, out.settings)], [0, 17, 'extra']);
   assert.equal(L.quotaOn(e, '2027-01-01'), 17); // 149 / 9
   assert.equal(G.stats(out, T).streak, 1);
-  const back = L.applySettings(out, L.setDayFree(out.settings, T, false), T);
-  assert.deepEqual([L.quotaOn(back.exams[0], T), L.dayKind(back.exams, T)], [17, 'complete']);
+  const back = L.applySettings(out, L.setDayType(out.settings, T, 'study'), T);
+  assert.deepEqual([L.quotaOn(back.exams[0], T), L.dayKind(back.exams, T, back.settings)], [17, 'complete']);
 });
 
 test('gioco: serie, livelli, traguardi', () => {
@@ -266,4 +266,54 @@ test('simulazioni casuali: somme esatte, scarto coerente, fine nei tempi', () =>
     assert.equal(L.remaining(e), 0);
     assert.equal(L.gap(e, addDays(last, 1)), 0);
   }
+});
+
+test('giorno di ripasso: le pagine passano agli altri giorni e si vede cosa rivedere', () => {
+  const T = '2027-01-02', st = { ...L.emptyState(), exams: [L.setLog(L.setLog(mk(), '2026-12-31', 17), '2027-01-01', 17)] };
+  const out = L.applySettings(st, L.setDayType(st.settings, T, 'review'), T), e = out.exams[0], s = out.settings;
+  assert.equal(L.quotaOn(e, T), 0); assert.equal(L.status(e, T, s), 'review');
+  const f = L.forecast(e, T); assert.equal(sum(f), 132); assert.equal(f['2027-01-03'], 19); // 132 / 7
+  assert.deepEqual(L.toReview(e, T), { all: 34, fresh: 34, first: true });
+  assert.equal(L.dayKind([e], T, s), 'review');
+  const r = L.setReviewed(e, T, true);
+  assert.equal(L.dayKind([r], T, s), 'reviewed');
+  assert.equal(G.stats({ ...out, exams: [r] }, T).streak, 3); assert.equal(G.stats(out, T).streak, 2); // non farlo non interrompe
+  const later = L.setLog(r, '2027-01-03', 19);
+  assert.deepEqual(L.toReview(later, '2027-01-10'), { all: 53, fresh: 19, first: false });
+  assert.ok(L.reviewDue(later, '2027-01-10', s) && !L.reviewDue(later, '2027-01-14', s) && !L.reviewDue(later, '2027-01-04', s));
+  assert.deepEqual(L.setReviewed(r, T, false).reviewed, []);
+});
+
+test('tipo di giornata: regola settimanale, eccezioni, mai due tipi insieme', () => {
+  let s = L.toggleWeekday(S(), 6, 'review');
+  assert.deepEqual(['2027-01-03', '2027-01-04'].map(d => L.dayType(s, d)), ['review', 'study']);
+  s = L.setDayType(s, '2027-01-03', 'free'); assert.equal(L.dayType(s, '2027-01-03'), 'free');
+  s = L.setDayType(s, '2027-01-03', 'study'); assert.equal(L.dayType(s, '2027-01-03'), 'study');
+  s = L.setDayType(s, '2027-01-03', 'review'); assert.deepEqual(s, S({ reviewWeekdays: [6] }));
+  s = L.toggleWeekday(s, 6, 'free'); assert.deepEqual(s, S({ freeWeekdays: [6] }));
+  assert.equal(L.preview(base, L.toggleWeekday(S(), 6, 'review'), '2026-12-31').reviews, 1);
+});
+
+test('voto: si chiede dal giorno dopo, media, nuovo appello', () => {
+  const e = mk(), D = '2027-01-15';
+  assert.ok(!L.needsGrade(e, '2027-01-14') && L.needsGrade(e, D));
+  assert.ok(!L.needsGrade({ ...e, gradeAsk: '2027-01-18' }, '2027-01-17') && L.needsGrade({ ...e, gradeAsk: '2027-01-18' }, '2027-01-18'));
+  const g = x => ({ ...e, grade: x });
+  assert.ok(!L.needsGrade(g('28'), D));
+  assert.deepEqual(L.average([g('27'), g('30L'), g('ok'), g('no'), g(null)]), { mean: 28.5, count: 2 });
+  assert.equal(L.average([g('ok')]), null);
+  assert.equal(L.editExam(g('no'), { date: '2027-02-10' }, S(), D).grade, null);
+  assert.equal(L.editExam(g('25'), { name: 'X' }, S(), D).grade, '25');
+  let h = L.setLog(L.setLog(e, '2026-12-31', 17), '2027-01-02', 30); h = L.setReviewed(h, '2027-01-11', true);
+  assert.deepEqual(L.recap(h, D), { days: 2, perDay: 24, reviews: 1, best: { d: '2027-01-02', n: 30 }, skipped: 8, from: '2026-12-31', to: '2027-01-02' });
+});
+
+test('backup dello schema 1: dati intatti e campi nuovi vuoti', () => {
+  const e = L.setLog(mk(), '2026-12-31', 8), { reviewed, grade, gradeAsk, ...v1 } = e;
+  const out = L.parseState({ schema: 1, exams: [v1], settings: { freeWeekdays: [6], freeDates: ['2026-12-31'], studyDates: [] }, meta: {} });
+  assert.deepEqual(out.exams[0], e); assert.equal(out.schema, 2);
+  assert.deepEqual(out.settings, S({ freeWeekdays: [6], freeDates: ['2026-12-31'] }));
+  const full = { ...out, exams: [{ ...L.setReviewed(e, '2027-01-02', true), grade: '30L' }], settings: S({ reviewWeekdays: [2], reviewDates: ['2027-01-04'] }) };
+  assert.deepEqual(L.parseState(JSON.parse(JSON.stringify(full))), full);
+  assert.equal(L.parseState({ ...full, exams: [{ ...full.exams[0], grade: '31' }] }).exams[0].grade, null);
 });

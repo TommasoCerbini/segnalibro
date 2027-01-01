@@ -3,43 +3,49 @@ import { addDays, diffDays, isISO, maxISO, minISO, weekday } from './dates.js';
 
 export const DEFAULT_DELTA = 4;
 export const BACKUP_EVERY_DAYS = 14;
-export const SCHEMA = 1;
+export const SCHEMA = 2;
 export const COLORS = 6;
 
 export const emptyState = () => ({
   schema: SCHEMA,
   exams: [],
-  settings: { freeWeekdays: [], freeDates: [], studyDates: [] },
+  settings: { freeWeekdays: [], freeDates: [], reviewWeekdays: [], reviewDates: [], studyDates: [] },
   meta: { lastBackup: null, backupSnooze: null, firstUse: null },
 });
 
-/* ---------- giorni liberi ---------- */
+/* ---------- tipo di giornata ---------- */
 
-export const isFree = (settings, d) =>
-  settings.freeDates.includes(d) ||
-  (settings.freeWeekdays.includes(weekday(d)) && !settings.studyDates.includes(d));
+/** Tipo fisso di un giorno della settimana: 'study', 'review' o 'free'. */
+export const weeklyType = (settings, d) =>
+  settings.freeWeekdays.includes(weekday(d)) ? 'free' : settings.reviewWeekdays.includes(weekday(d)) ? 'review' : 'study';
 
-const without = (list, d) => list.filter(x => x !== d);
-const withItem = (list, d) => [...without(list, d), d].sort();
+/** Tipo del giorno d: la scelta sulla singola data vince sulla regola settimanale. */
+export const dayType = (settings, d) =>
+  settings.freeDates.includes(d) ? 'free' : settings.reviewDates.includes(d) ? 'review'
+    : settings.studyDates.includes(d) ? 'study' : weeklyType(settings, d);
 
-/** Rende libero (o di studio) un singolo giorno, anche contro la regola settimanale. */
-export function setDayFree(settings, d, free) {
-  const weekly = settings.freeWeekdays.includes(weekday(d));
-  return {
-    ...settings,
-    freeDates: free && !weekly ? withItem(settings.freeDates, d) : without(settings.freeDates, d),
-    studyDates: !free && weekly ? withItem(settings.studyDates, d) : without(settings.studyDates, d),
-  };
+export const isFree = (settings, d) => dayType(settings, d) === 'free';
+/** Senza pagine nuove: libero o di ripasso. */
+export const isOff = (settings, d) => dayType(settings, d) !== 'study';
+
+const DATES = { free: 'freeDates', review: 'reviewDates', study: 'studyDates' }, WEEKDAYS = { free: 'freeWeekdays', review: 'reviewWeekdays' };
+
+/** Cambia un singolo giorno, anche contro la regola settimanale. */
+export function setDayType(settings, d, type) {
+  const out = { ...settings };
+  for (const k of Object.values(DATES)) out[k] = settings[k].filter(x => x !== d);
+  if (type !== weeklyType(settings, d)) out[DATES[type]] = [...out[DATES[type]], d].sort();
+  return out;
 }
 
-export function toggleFreeWeekday(settings, wd) {
-  const on = settings.freeWeekdays.includes(wd);
-  return {
-    ...settings,
-    freeWeekdays: on ? settings.freeWeekdays.filter(x => x !== wd) : [...settings.freeWeekdays, wd].sort(),
-    // le eccezioni valgono solo finché quel giorno della settimana è libero
-    studyDates: settings.studyDates.filter(d => weekday(d) !== wd),
-  };
+/** Accende o spegne un giorno fisso; lo stesso giorno non può essere insieme libero e di ripasso. */
+export function toggleWeekday(settings, wd, type) {
+  const on = settings[WEEKDAYS[type]].includes(wd), out = { ...settings };
+  for (const k of Object.values(WEEKDAYS)) out[k] = settings[k].filter(x => x !== wd);
+  if (!on) out[WEEKDAYS[type]] = [...out[WEEKDAYS[type]], wd].sort();
+  // le eccezioni "si studia" valgono solo finché resta la regola che le ha create
+  out.studyDates = settings.studyDates.filter(d => weekday(d) !== wd);
+  return out;
 }
 
 /* ---------- piano ---------- */
@@ -52,7 +58,7 @@ export function range(from, to) {
   return out;
 }
 
-export const studyDays = (from, to, settings) => range(from, to).filter(d => !isFree(settings, d));
+export const studyDays = (from, to, settings) => range(from, to).filter(d => !isOff(settings, d));
 
 /** Divide in parti intere uguali; i primi giorni prendono la pagina in più. */
 export function distribute(pages, days) {
@@ -82,7 +88,7 @@ const makePlan = (exam, since, days, pages, doneStart) => ({
 
 /** Crea un esame con il suo piano iniziale. */
 export function createExam(input, settings, today) {
-  const exam = { ...input, log: {}, plans: [] };
+  const exam = { ...input, log: {}, plans: [], reviewed: [], grade: null, gradeAsk: null };
   const days = studyDays(exam.start, lastStudyDay(exam), settings);
   exam.plans = [makePlan(exam, minISO(exam.start, today), days, exam.total - exam.initial, exam.initial)];
   return exam;
@@ -117,6 +123,7 @@ const PLAN_FIELDS = ['date', 'total', 'initial', 'delta', 'start'];
 
 export function editExam(exam, changes, settings, today) {
   const next = { ...exam, ...changes };
+  if (next.date !== exam.date) next.grade = next.gradeAsk = null; // nuovo appello, nuovo voto
   return PLAN_FIELDS.some(k => next[k] !== exam[k]) ? replan(next, settings, today, exam) : next;
 }
 
@@ -125,7 +132,7 @@ export function applySettings(state, settings, today) {
   const exams = state.exams.map(e => {
     if (isPast(e, today)) return e;
     const from = maxISO(today, e.start), to = lastStudyDay(e);
-    const same = range(from, to).every(d => isFree(settings, d) === isFree(state.settings, d));
+    const same = range(from, to).every(d => isOff(settings, d) === isOff(state.settings, d));
     return same ? e : replan(e, settings, today);
   });
   return { ...state, settings, exams };
@@ -197,9 +204,10 @@ export const isPast = (exam, today) => exam.date < today;
  * future    lo studio non è ancora iniziato
  * nodays    pagine rimaste ma nessun giorno di studio
  * free      oggi è libero, si riprende più avanti
+ * review    oggi è di ripasso, si riprende più avanti
  * study     oggi si studia
  */
-export function status(exam, today) {
+export function status(exam, today, settings) {
   if (isPast(exam, today)) return 'past';
   if (exam.date === today) return 'exam';
   const quota = quotaOn(exam, today);
@@ -207,10 +215,52 @@ export function status(exam, today) {
   const days = Object.keys(currentPlan(exam).days);
   if (!days.some(d => d >= today)) return 'nodays';
   if (today < exam.start) return 'future';
-  return days.includes(today) ? 'study' : 'free';
+  return days.includes(today) ? 'study' : dayType(settings, today) === 'review' ? 'review' : 'free';
 }
 
 export const isReviewDay = (exam, d) => d > lastStudyDay(exam) && d < exam.date;
+
+/* ---------- ripasso ---------- */
+
+/** In d è previsto un ripasso di questo esame: giorno scelto durante lo studio o ripasso finale. */
+export const reviewDue = (exam, d, settings) =>
+  d >= exam.start && d < exam.date && (isReviewDay(exam, d) || dayType(settings, d) === 'review');
+
+export const isReviewed = (exam, d) => exam.reviewed.includes(d);
+export const setReviewed = (exam, d, on) => ({ ...exam, reviewed: on ? [...new Set([...exam.reviewed, d])].sort() : exam.reviewed.filter(x => x !== d) });
+
+/** Pagine da rivedere in d: tutte quelle fatte prima, e quante sono nuove dall'ultimo ripasso. */
+export function toReview(exam, d) {
+  const before = addDays(d, -1), all = doneThrough(exam, before), last = exam.reviewed.findLast(x => x < d);
+  return { all, fresh: last ? all - doneThrough(exam, addDays(last, -1)) : all, first: !last };
+}
+
+/** Ripassi di oggi con qualcosa da rivedere. */
+const reviewsOn = (exams, d, settings) => exams.filter(e => !isPast(e, d) && reviewDue(e, d, settings) && toReview(e, d).all > 0);
+export const reviewLeft = (exams, d, settings) => reviewsOn(exams, d, settings).filter(e => !isReviewed(e, d)).reduce((n, e) => n + toReview(e, d).all, 0);
+
+/* ---------- voto e storico ---------- */
+
+/** Voto: '18'…'30', '30L' con lode, 'ok' idoneo, 'no' non superato, null da inserire. */
+export const GRADES = [...Array.from({ length: 13 }, (_, i) => String(18 + i)), '30L', 'ok', 'no'];
+export const needsGrade = (exam, today) => isPast(exam, today) && !exam.grade && !(exam.gradeAsk > today);
+
+/** Media aritmetica dei voti numerici; la lode vale 30. */
+export function average(exams) {
+  const v = exams.map(e => parseInt(e.grade, 10)).filter(n => n >= 18);
+  return v.length ? { mean: v.reduce((a, b) => a + b, 0) / v.length, count: v.length } : null;
+}
+
+/** Com'è andato lo studio di un esame. */
+export function recap(exam, today) {
+  const logs = Object.entries(exam.log).filter(([, n]) => n > 0).sort(), sum = logs.reduce((n, x) => n + x[1], 0);
+  const planned = [...new Set(exam.plans.flatMap(p => Object.keys(p.days)))].filter(d => d < today && d < exam.date && quotaOn(exam, d) > 0);
+  return {
+    days: logs.length, perDay: logs.length ? Math.round(sum / logs.length) : 0, reviews: exam.reviewed.length,
+    best: logs.reduce((a, x) => (!a || x[1] > a.n ? { d: x[0], n: x[1] } : a), null),
+    skipped: planned.filter(d => !exam.log[d]).length, from: logs[0]?.[0] ?? null, to: logs.at(-1)?.[0] ?? null,
+  };
+}
 
 /** Come uscire da "nessun giorno disponibile": delta più grande che funziona, giorni liberi usabili. */
 export function suggestFix(exam, settings, today) {
@@ -219,7 +269,7 @@ export function suggestFix(exam, settings, today) {
   for (let k = Math.min(exam.delta - 1, diffDays(from, exam.date) - 1); k >= 0; k--) {
     if (studyDays(from, addDays(exam.date, -k - 1), settings).length) { delta = k; break; }
   }
-  const freeDays = range(from, lastStudyDay(exam)).filter(d => isFree(settings, d));
+  const freeDays = range(from, lastStudyDay(exam)).filter(d => isOff(settings, d));
   return { delta, freeDays };
 }
 
@@ -227,10 +277,10 @@ export function suggestFix(exam, settings, today) {
 export function preview(input, settings, today) {
   const left = Math.max(0, input.total - input.initial);
   const last = lastStudyDay(input);
-  const days = studyDays(maxISO(today, input.start), last, settings);
+  const from = maxISO(today, input.start), days = studyDays(from, last, settings);
   if (!left) return { kind: 'done' };
   if (!days.length) return { kind: 'nodays', ...suggestFix(input, settings, today) };
-  return { kind: 'ok', perDay: Math.max(1, Math.round(left / days.length)), days: days.length, last: days[days.length - 1], left };
+  return { kind: 'ok', perDay: Math.max(1, Math.round(left / days.length)), days: days.length, last: days[days.length - 1], left, reviews: range(from, last).filter(d => dayType(settings, d) === 'review').length };
 }
 
 /** Riepilogo della giornata su tutti gli esami. */
@@ -257,17 +307,20 @@ export function progress(exam) {
  * Com'è la giornata: unica fonte per schermata Oggi, mascotte, notifica e serie.
  * todo, partial, complete: ci sono pagine previste
  * extra: niente di previsto, ma pagine fatte lo stesso
+ * reviewed: il ripasso di oggi è fatto
  * exam, stuck, free, review, finished, waiting, none: niente di previsto e niente di fatto
  */
-export function dayKind(exams, today) {
-  const s = daySummary(exams, today), all = exams.filter(e => !isPast(e, today)).map(e => status(e, today));
+export function dayKind(exams, today, settings) {
+  const s = daySummary(exams, today), all = exams.filter(e => !isPast(e, today)).map(e => status(e, today, settings));
+  const due = reviewsOn(exams, today, settings);
   if (s.complete) return 'complete';
   if (s.quota) return s.done ? 'partial' : 'todo';
   if (all.includes('exam')) return 'exam';
   if (all.includes('nodays')) return 'stuck';
+  if (due.length && due.every(e => isReviewed(e, today))) return 'reviewed';
   if (s.done) return 'extra';
   if (all.includes('free')) return 'free';
-  if (exams.some(e => isReviewDay(e, today))) return 'review';
+  if (due.length || all.includes('review')) return 'review';
   return all.includes('done') ? 'finished' : all.length ? 'waiting' : 'none';
 }
 
@@ -305,6 +358,8 @@ const fail = msg => { throw new Error(msg); };
 const pagesMap = m => isObj(m) && Object.entries(m).every(([d, n]) => isISO(d) && int(n, 0, 1e5));
 const isoList = l => [...new Set((Array.isArray(l) ? l : []).filter(isISO))].sort();
 
+const wdList = l => [...new Set((Array.isArray(l) ? l : []).filter(n => int(n, 0, 6)))].sort();
+
 /** Controlla e ripulisce dati letti da un file: accetta solo i campi conosciuti. */
 export function parseState(raw) {
   if (!isObj(raw) || !Array.isArray(raw.exams) || !isObj(raw.settings)) fail('Questo file non è un backup di Segnalibro.');
@@ -325,6 +380,8 @@ export function parseState(raw) {
     return {
       id: e.id, name: e.name.trim().slice(0, 60), color: int(e.color, 0, COLORS - 1) ? e.color : i % COLORS,
       date: e.date, start: e.start, total: e.total, initial: e.initial, delta: e.delta, log: { ...e.log }, plans,
+      // dallo schema 2
+      reviewed: isoList(e.reviewed), grade: GRADES.includes(e.grade) ? e.grade : null, gradeAsk: isISO(e.gradeAsk) ? e.gradeAsk : null,
     };
   });
   const s = raw.settings, m = isObj(raw.meta) ? raw.meta : {};
@@ -332,8 +389,9 @@ export function parseState(raw) {
   return {
     schema: SCHEMA, exams,
     settings: {
-      freeWeekdays: [...new Set((Array.isArray(s.freeWeekdays) ? s.freeWeekdays : []).filter(n => int(n, 0, 6)))].sort(),
-      freeDates: isoList(s.freeDates), studyDates: isoList(s.studyDates),
+      freeWeekdays: wdList(s.freeWeekdays), freeDates: isoList(s.freeDates),
+      reviewWeekdays: wdList(s.reviewWeekdays).filter(n => !wdList(s.freeWeekdays).includes(n)), reviewDates: isoList(s.reviewDates), // dallo schema 2
+      studyDates: isoList(s.studyDates),
     },
     meta: { lastBackup: date(m.lastBackup), backupSnooze: date(m.backupSnooze), firstUse: date(m.firstUse) },
   };

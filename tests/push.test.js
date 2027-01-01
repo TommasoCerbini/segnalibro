@@ -39,13 +39,17 @@ test('orario: fuso e ora legale', () => {
 
 test('testo della notifica', () => {
   const T = '2026-12-31', e = L.createExam({ id: 'a', name: 'Prova', color: 0, date: '2027-01-14', total: 166, initial: 0, delta: 4, start: T }, L.emptyState().settings, T);
-  const t = (x, d = T) => reminderText({ exams: x ? [x] : [] }, d);
+  const t = (x, d = T) => reminderText({ ...L.emptyState(), exams: x ? [x] : [] }, d);
   assert.equal(t(), 'Nessun esame in programma.');
   assert.equal(t(e), 'Oggi 17 pagine. Segna quelle che hai fatto.');
   assert.equal(t(L.setLog(e, T, 10)), 'Ti mancano 7 pagine per finire la giornata.');
   assert.equal(t(L.setLog(e, T, 16)), 'Ti manca 1 pagina per finire la giornata.');
   assert.equal(t(L.setLog(e, T, 17)), 'Giornata completata. Ottimo lavoro!');
   assert.equal(t(e, '2027-01-14'), 'Oggi c’è Prova. In bocca al lupo!');
+  assert.equal(t(e, '2027-01-15'), 'Com’è andato Prova? Segna il voto.');
+  const done = L.setLog(e, T, 166);
+  assert.equal(t(done, '2027-01-11'), 'Oggi si ripassa: 166 pagine da rivedere.');
+  assert.equal(t(L.setReviewed(done, '2027-01-11', true), '2027-01-11'), 'Ripasso fatto. Ottimo lavoro!');
   assert.match(t(e, '2027-01-11'), /Restano 166 pagine/);
 });
 
